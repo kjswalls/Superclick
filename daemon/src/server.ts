@@ -17,6 +17,7 @@ import {
 import type { ContextService, FreshCapture } from "./contextMcp.ts";
 import type { Journal } from "./journal.ts";
 import { INSTALL_COMMAND, INSTALL_URL, findClaude } from "./agents/findClaude.ts";
+import { OPENCLAW, findAgent, type AcpAgentSpec } from "./agents/acp.ts";
 import type { SessionManager } from "./sessions.ts";
 import { RequestStore } from "./store.ts";
 
@@ -51,6 +52,41 @@ export function claudeCodeStatus(fresh: boolean): AgentStatus[] {
     ...(s.version ? { version: s.version } : {}),
     ...(s.source === "missing" ? { installCommand: INSTALL_COMMAND, installURL: INSTALL_URL } : {}),
   }];
+}
+
+/** An ACP agent (OpenClaw) as found on this Mac. */
+export function acpStatus(spec: AcpAgentSpec, fresh: boolean): AgentStatus {
+  const f = findAgent(spec, { fresh });
+  return {
+    name: spec.name,
+    installed: !!f.path,
+    ...(f.path ? { path: f.path } : {}),
+    ...(f.version ? { version: f.version } : {}),
+    ...(!f.path && spec.installCommand ? { installCommand: spec.installCommand } : {}),
+    ...(!f.path && spec.installURL ? { installURL: spec.installURL } : {}),
+  };
+}
+
+/** Every agent Superclick can drive. */
+export function allAgentStatus(fresh: boolean): AgentStatus[] {
+  return [...claudeCodeStatus(fresh), acpStatus(OPENCLAW, fresh)];
+}
+
+/**
+ * "/openclaw fix it" or "fix it /claude": the request goes to that agent
+ * instead of the project's own. Only a known agent name counts, at a word start.
+ */
+export function agentOverride(text: string, known: (name: string) => string | undefined): { agent: string; slash: string } | undefined {
+  for (const m of text.matchAll(/(?:^|\s)\/([A-Za-z][\w-]{1,30})(?=\s|$)/g)) {
+    const agent = known(m[1]!);
+    if (agent) return { agent, slash: m[1]! };
+  }
+  return undefined;
+}
+
+/** Takes "/name" out of a prompt. */
+export function stripSlash(text: string, slash: string): string {
+  return text.replace(new RegExp(`(^|\\s)/${slash}(?=\\s|$)\\s?`), "$1");
 }
 
 interface Conn {
@@ -97,7 +133,7 @@ export function startDaemon(opts: DaemonOptions): { server: Server<Conn>; store:
   const broadcast = (m: ServerMessage) => {
     for (const ws of clients) send(ws, m);
   };
-  const agentStatus = opts.agentStatus ?? claudeCodeStatus;
+  const agentStatus = opts.agentStatus ?? allAgentStatus;
   const runs = new Map<string, Run>();
   /** Requests still being routed, so Stop works before their run starts. */
   const starting = new Map<string, AbortController>();
@@ -151,11 +187,11 @@ export function startDaemon(opts: DaemonOptions): { server: Server<Conn>; store:
   };
   const broadcastProjects = () => broadcast({ type: "projects", projects: projectInfo() });
 
-  const routeInfo = (d: RouteDecision, cwd: string): RouteInfo => ({
+  const routeInfo = (d: RouteDecision, cwd: string, agent: string): RouteInfo => ({
     projectId: d.project.id,
     project: d.project.name,
     cwd,
-    agent: opts.sessions?.agentName ?? "Claude Code",
+    agent,
     reason: d.reason,
     step: d.step,
     confidence: d.confidence,
@@ -165,7 +201,10 @@ export function startDaemon(opts: DaemonOptions): { server: Server<Conn>; store:
   async function run(id: string, prompt: string, text: string, context: ContextBundle, decision: RouteDecision) {
     const sessions = opts.sessions!;
     const project: Project = decision.project;
-    const session = sessions.session(project);
+    // "/openclaw" in the request picks that agent for this request.
+    const over = agentOverride(text, (n) => sessions.adapterNamed(n)?.name);
+    if (over) prompt = stripSlash(prompt, over.slash);
+    const session = sessions.session(project, over?.agent);
     const gen = ++generation;
     runs.get(id)?.abort.abort();
     finished.delete(id);
@@ -202,7 +241,7 @@ export function startDaemon(opts: DaemonOptions): { server: Server<Conn>; store:
     };
 
     log(`route ${id}: → ${project.name} (${decision.step}: ${decision.reason})`);
-    snap.route = routeInfo(decision, session.cwd);
+    snap.route = routeInfo(decision, session.cwd, session.agent);
     journal("request", { text: firstLine });
     emit({
       type: "request.accepted",
@@ -228,11 +267,29 @@ export function startDaemon(opts: DaemonOptions): { server: Server<Conn>; store:
             journal("tool", { summary: e.summary });
             emit({ type: "reply.tool", id, tool: e.tool, summary: e.summary });
             break;
-          case "approval":
-            snap.approvals.push({ approvalId: e.approvalId, tool: e.tool, summary: e.summary, detail: e.detail });
-            journal("approval", { tool: e.tool, summary: e.summary });
-            emit({ type: "approval.needed", id, approvalId: e.approvalId, tool: e.tool, summary: e.summary, detail: e.detail });
+          case "toolcall": {
+            const calls = snap.toolCalls ?? (snap.toolCalls = []);
+            const at = calls.findIndex((c) => c.id === e.call.id);
+            if (at >= 0) calls[at] = e.call;
+            else {
+              calls.push(e.call);
+              if (calls.length > 40) calls.shift();
+              journal("tool", { summary: e.call.title });
+            }
+            emit({ type: "reply.toolcall", id, call: e.call });
             break;
+          }
+          case "plan":
+            snap.plan = e.entries;
+            emit({ type: "reply.plan", id, entries: e.entries });
+            break;
+          case "approval": {
+            const { type: _t, ...a } = e;
+            snap.approvals.push(a);
+            journal("approval", { tool: e.tool, summary: e.summary });
+            emit({ type: "approval.needed", id, ...a });
+            break;
+          }
           case "approval.closed":
             snap.approvals = snap.approvals.filter((a) => a.approvalId !== e.approvalId);
             journal("tool", { summary: `No answer: ${e.reason}` });
@@ -373,7 +430,7 @@ export function startDaemon(opts: DaemonOptions): { server: Server<Conn>; store:
         void reroute(ws, msg).catch(fail);
         return;
       case "approval.answer": {
-        const ok = opts.sessions?.all().some((s) => s.approve(msg.approvalId, { allow: msg.allow, message: msg.message }));
+        const ok = opts.sessions?.all().some((s) => s.approve(msg.approvalId, { allow: msg.allow, message: msg.message, optionId: msg.optionId }));
         if (ok) {
           for (const r of runs.values()) r.snap.approvals = r.snap.approvals.filter((a) => a.approvalId !== msg.approvalId);
           // Every app window drops it, and its notification goes away.
@@ -423,7 +480,10 @@ export function startDaemon(opts: DaemonOptions): { server: Server<Conn>; store:
         if (!reg) return fail(new Error("No agents are configured."));
         try {
           const before = msg.project.id ? reg.get(msg.project.id) : undefined;
-          const saved = reg.save(msg.project);
+          // Only an agent Superclick has; stored by its proper name.
+          const agent = msg.project.agent ? opts.sessions?.adapterNamed(msg.project.agent)?.name : undefined;
+          if (msg.project.agent && !agent) throw new Error(`Superclick doesn't know an agent called ${msg.project.agent}.`);
+          const saved = reg.save({ ...msg.project, agent });
           if (before && before.paths[0] !== saved.paths[0]) opts.sessions?.drop(saved.id);
         } catch (e) {
           return fail(e);

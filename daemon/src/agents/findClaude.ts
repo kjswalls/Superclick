@@ -32,7 +32,7 @@ function knownPlaces(home = homedir()): string[] {
   ];
 }
 
-function executable(p: string): boolean {
+export function executable(p: string): boolean {
   try {
     if (!statSync(p).isFile()) return false;
     accessSync(p, constants.X_OK);
@@ -42,7 +42,7 @@ function executable(p: string): boolean {
   }
 }
 
-function version(path: string): string | undefined {
+export function version(path: string): string | undefined {
   try {
     const r = spawnSync(path, ["--version"], { timeout: 4000, encoding: "utf8" });
     const v = r.status === 0 ? r.stdout.trim().split("\n")[0] : undefined;

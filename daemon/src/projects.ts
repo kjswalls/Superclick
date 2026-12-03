@@ -298,6 +298,7 @@ export class ProjectRegistry {
     // Its folders aren't adopted again just because a request comes from them.
     for (const f of this.get(id)?.paths ?? []) this.db.query("INSERT OR IGNORE INTO forgotten (path) VALUES (?)").run(canonical(f));
     this.db.query("DELETE FROM sessions WHERE project_id = ?").run(id);
+    this.db.query("DELETE FROM agent_sessions WHERE project_id = ?").run(id);
     return this.db.query("DELETE FROM projects WHERE id = ?").run(id).changes > 0;
   }
 
