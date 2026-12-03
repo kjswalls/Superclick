@@ -21,8 +21,10 @@ export interface FileDiff {
   truncated: number;
 }
 
-/** Above this many lines on either side, the diff is shown as counts only (an LCS table would be too big). */
-const MAX_LINES = 3000;
+/** Files longer than this are shown as counts only. */
+const MAX_LINES = 50_000;
+/** The changed middle (after trimming what both share at the ends) is aligned only up to this many cells. */
+const MAX_CELLS = 1_000_000;
 const MAX_SHOWN = 80;
 const MAX_LINE_CHARS = 400;
 
@@ -39,7 +41,7 @@ function script(a: string[], b: string[]): DiffLine[] {
   const out: DiffLine[] = [];
   for (let i = 0; i < start; i++) out.push({ op: " ", text: a[i]!, n: i + 1 });
   const m = midA.length, n = midB.length;
-  if (m * n > 4_000_000) {
+  if (m * n > MAX_CELLS) {
     // Too large to align: everything in the middle is removed, then added.
     midA.forEach((t, i) => out.push({ op: "-", text: t, n: start + i + 1 }));
     midB.forEach((t, i) => out.push({ op: "+", text: t, n: start + i + 1 }));

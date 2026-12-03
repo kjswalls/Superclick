@@ -30,7 +30,7 @@ function fakeAgent(log: { prompts: string[]; cancels: number; loads: string[]; n
       const sid = params.sessionId;
       const say = (t: string) => client.notify("session/update", { sessionId: sid, update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: t } } });
       const upd = (u: acp.SessionUpdate) => client.notify("session/update", { sessionId: sid, update: u });
-      const body = text.replace(/^\[Superclick\][^\n]*\n\n/, "");
+      const body = text.replace(/^\[Superclick[^\n]*\n\n/, "");
       if (body.startsWith("edit")) {
         await upd({ sessionUpdate: "plan", entries: [{ content: "Look", priority: "high", status: "completed" }, { content: "Fix", priority: "high", status: "in_progress" }] });
         await say("Looking.");
@@ -93,7 +93,8 @@ test("a plain turn streams text and ends with the answer; the preamble goes only
   expect(ev.at(-1)).toEqual({ type: "done", text: "echo: hello there" });
   expect(log.prompts[0]).toStartWith("[Superclick]");
   await collect(s.send({ prompt: "again" }));
-  expect(log.prompts[1]).toBe("again");
+  expect(log.prompts[1]).toStartWith("[Superclick: anything under");
+  expect(log.prompts[1]).toEndWith("\n\nagain");
   expect(ids).toEqual(["s1"]);
   expect(log.news).toBe(1);
 });
@@ -171,7 +172,8 @@ test("a saved session is loaded without replaying its history, and a lost one st
   expect(log.loads).toEqual(["old-1"]);
   expect(log.news).toBe(0);
   expect(ev.some((e) => e.type === "text" && e.text.includes("OLD HISTORY"))).toBe(false);
-  expect(log.prompts[0]).toBe("hi");
+  expect(log.prompts[0]).not.toContain("You are answering through Superclick");
+  expect(log.prompts[0]).toEndWith("\n\nhi");
 
   const ids: string[] = [];
   const s2 = a.startSession({ cwd: "/p", resumeId: "gone", onSessionId: (id) => ids.push(id) });
@@ -281,3 +283,97 @@ test("the real spawn path: starts the executable and talks ndjson over stdio", a
     delete process.env.SC_TEST_FAKE_ACP;
   }
 }, 20_000);
+
+test("a one-line edit in a long file is still a one-line diff", () => {
+  const old = Array.from({ length: 6000 }, (_, i) => `l${i}`).join("\n");
+  const d = fileDiff("/big", old, old.replace("l3000\n", "changed\n"));
+  expect(d).toMatchObject({ added: 1, removed: 1 });
+  expect(d.lines.length).toBeLessThan(10);
+});
+
+// Review findings (2026-12-03): hangs, late permission requests, and sessions across agent restarts.
+
+test("an agent that never answers initialize fails the turn, and the next request starts it again", async () => {
+  let starts = 0;
+  const silent = acp.agent({ name: "silent" }).onRequest("initialize", () => new Promise<never>(() => {}));
+  const a = new AcpAdapter(spec, { connector: async (c) => { starts++; return { connection: c.connect(silent), dispose() {} }; }, log: () => {}, initTimeoutMs: 50 });
+  const ev = await collect(a.startSession({ cwd: "/p" }).send({ prompt: "hi" }));
+  expect(ev.at(-1)!.type).toBe("error");
+  expect((ev.at(-1) as any).message).toContain("didn't answer in time");
+  await collect(a.startSession({ cwd: "/q" }).send({ prompt: "hi" }));
+  expect(starts).toBe(2);
+});
+
+test("Stop ends a turn stuck in session/new, and the project's next request isn't stuck behind it", async () => {
+  let hang = true;
+  const app = acp.agent({ name: "stuck" })
+    .onRequest("initialize", () => ({ protocolVersion: acp.PROTOCOL_VERSION, agentCapabilities: {} }))
+    .onRequest("session/new", () => (hang ? new Promise<never>(() => {}) : { sessionId: "ok" }))
+    .onRequest("session/prompt", async ({ params, client }) => {
+      await client.notify("session/update", { sessionId: params.sessionId, update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "fine" } } });
+      return { stopReason: "end_turn" };
+    });
+  const a = new AcpAdapter(spec, { connector: inProcess(app), log: () => {} });
+  const s = a.startSession({ cwd: "/p" });
+  const stop = new AbortController();
+  setTimeout(() => stop.abort(), 30);
+  const ev = await collect(s.send({ prompt: "hi", signal: stop.signal }));
+  expect(ev.at(-1)).toEqual({ type: "error", message: "Cancelled." });
+  hang = false;
+  const ev2 = await collect(s.send({ prompt: "again" }));
+  expect(ev2.at(-1)).toEqual({ type: "done", text: "fine" });
+});
+
+test("a permission asked after Stop, or beside one answered with typed text, is answered cancelled and never shown", async () => {
+  const answers: unknown[] = [];
+  let cancels = 0;
+  const app = acp.agent({ name: "two" })
+    .onRequest("initialize", () => ({ protocolVersion: acp.PROTOCOL_VERSION, agentCapabilities: {} }))
+    .onRequest("session/new", () => ({ sessionId: "x" }))
+    .onNotification("session/cancel", () => { cancels++; })
+    .onRequest("session/prompt", async ({ params, client }) => {
+      if (params.prompt.some((b) => b.type === "text" && b.text.includes("The user declined that"))) return { stopReason: "end_turn" };
+      const ask = (id: string) => client.request("session/request_permission", {
+        sessionId: params.sessionId, toolCall: { toolCallId: id, title: id, kind: "execute" },
+        options: [{ optionId: "y", name: "Allow", kind: "allow_once" }, { optionId: "n", name: "Reject", kind: "reject_once" }],
+      }).then((r) => answers.push([id, r.outcome]));
+      await Promise.all([ask("one"), ask("two")]);
+      // A third question after the cancel.
+      await ask("three");
+      return { stopReason: cancels ? "cancelled" : "end_turn" };
+    });
+  const a = new AcpAdapter(spec, { connector: inProcess(app), log: () => {} });
+  const s = a.startSession({ cwd: "/p" });
+  const ev = await collect(s.send({ prompt: "go" }), (e) => {
+    if (e.type === "approval" && e.summary === "one") setTimeout(() => s.approve(e.approvalId, { allow: false, message: "do Y instead" }), 0);
+  });
+  expect(answers).toContainEqual(["one", { outcome: "selected", optionId: "n" }]);
+  expect(answers).toContainEqual(["two", { outcome: "cancelled" }]);
+  expect(answers).toContainEqual(["three", { outcome: "cancelled" }]);
+  expect(ev.filter((e) => e.type === "approval").map((e) => (e as any).summary).sort()).toEqual(["one", "two"]);
+  expect(cancels).toBe(1);
+});
+
+test("after the agent restarts, two projects with the same new session id don't cross", async () => {
+  // An agent that numbers sessions from 1 in each process.
+  const make = () => {
+    let n = 0;
+    return acp.agent({ name: "restarting" })
+      .onRequest("initialize", () => ({ protocolVersion: acp.PROTOCOL_VERSION, agentCapabilities: {} }))
+      .onRequest("session/new", () => ({ sessionId: `s${++n}` }))
+      .onRequest("session/prompt", async ({ params, client }) => {
+        const t = params.prompt.map((b) => (b.type === "text" ? b.text : "")).join("").split("\n\n").pop()!;
+        await client.notify("session/update", { sessionId: params.sessionId, update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: `${params.sessionId}:${t}` } } });
+        return { stopReason: "end_turn" };
+      });
+  };
+  let current: acp.ClientConnection | undefined;
+  const a = new AcpAdapter(spec, { connector: async (c) => { current = c.connect(make()); return { connection: current, dispose() {} }; }, log: () => {} });
+  const A = a.startSession({ cwd: "/a" }), B = a.startSession({ cwd: "/b" });
+  expect((await collect(A.send({ prompt: "a1" }))).at(-1)).toEqual({ type: "done", text: "s1:a1" });
+  current!.close();
+  await new Promise((r) => setTimeout(r, 10));
+  expect((await collect(B.send({ prompt: "b1" }))).at(-1)).toEqual({ type: "done", text: "s1:b1" });
+  expect((await collect(A.send({ prompt: "a2" }))).at(-1)).toEqual({ type: "done", text: "s2:a2" });
+  expect((await collect(B.send({ prompt: "b2" }))).at(-1)).toEqual({ type: "done", text: "s1:b2" });
+});

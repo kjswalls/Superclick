@@ -72,8 +72,15 @@ export class SessionManager {
     return s;
   }
 
-  /** Ends a project's sessions (it was removed, or its folder changed): their turns stop and their approvals are denied. */
+  /**
+   * Ends a project's sessions (it was removed, or its folder changed): their
+   * turns stop and their approvals are denied. The next request starts fresh
+   * sessions in the new folder rather than loading the old conversations, so a
+   * stopping turn's late output can't land in the new session.
+   */
   drop(projectId: string) {
+    this.db.query("DELETE FROM agent_sessions WHERE project_id = ?").run(projectId);
+    this.db.query("UPDATE sessions SET sdk_session_id = NULL WHERE project_id = ?").run(projectId);
     for (const [key, s] of this.sessions) {
       if (key.split("\u0000")[0] !== projectId) continue;
       s.cancel();

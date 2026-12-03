@@ -1,5 +1,5 @@
 import { loadOrCreateToken, superclickHome } from "./auth.ts";
-import { AcpAdapter, OPENCLAW } from "./agents/acp.ts";
+import { AcpAdapter, OPENCLAW, killAgentProcesses } from "./agents/acp.ts";
 import { ClaudeCodeAdapter } from "./agents/claudeCode.ts";
 import { findClaude } from "./agents/findClaude.ts";
 import { QuickModel } from "./agents/quick.ts";
@@ -53,7 +53,7 @@ console.log(`[superclick] data in ${superclickHome()}`);
 for (const sig of ["SIGINT", "SIGTERM"] as const) {
   process.on(sig, () => {
     server.stop(true);
-    openclaw.dispose();
+    killAgentProcesses();
     db.close();
     process.exit(0);
   });

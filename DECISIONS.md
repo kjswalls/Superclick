@@ -169,3 +169,16 @@ Kirby said go. What changed from the Nov 12 proposal, and why:
 - **Untrusted-context warning sent as the first message of each session**, since ACP has no portable system prompt.
 - **Diffs are computed in the daemon** (line LCS with two lines of context, 80 lines shown) so the app only draws them.
 - **Richer bubble mockups first** (round 7: `mockup/rich-bubble.html`); the app side waits for Kirby's OK.
+
+## 2026-12-03 · Adversarial review of the ACP adapter
+
+Ten findings, all fixed in the daemon (the last one's app half lands with the bubble):
+
+- **Nothing an agent does can hang a bubble.** `initialize` really times out (30 s) and a failed start is thrown away so the next request starts the agent again; `session/new` and `session/load` time out (60 s); Stop ends a turn at any stage, and gives the agent 5 s to honour `session/cancel` before the bubble says Cancelled anyway.
+- **Once a turn is being stopped (Stop, or a typed instruction), every open approval closes and any new permission request is answered "cancelled" at once**, never shown, as ACP requires. A typed instruction on one of two parallel approvals no longer leaves the other one allowable.
+- **Session ids are tracked per agent process**, so an agent that reuses ids after a restart can't route one project's output to another, and a session already live is never loaded twice.
+- **Moving a project's folder starts fresh agent sessions** instead of loading the old conversations.
+- **Diffs are computed once per tool call content** and the size limit applies after trimming the shared ends, so a one-line edit in a long file is a one-line diff.
+- **Agent processes are killed synchronously when the daemon exits.**
+- **Every prompt carries a one-line untrusted-context reminder**, not only the first.
+- **Approval cards show arguments quoted and any raw-input fields beyond the command** (env, flags). The app will label the agent's buttons by kind (allow / always / reject) next to the agent's wording.
