@@ -157,3 +157,15 @@ Research for OpenClaw (not built yet). OpenClaw speaks the Agent Client Protocol
 
 Proposed: an `AcpAdapter` that spawns any ACP agent command and maps its updates (text, thoughts, tool calls with diffs, plans, permission requests with the agent's own options) onto a richer bubble that shows whatever the agent offers, instead of only Allow/Deny. ACP permissions can't carry free text, so a typed instruction is sent as a deny plus a follow-up message. Claude Code stays on the Agent SDK, which gives more (typed replies on approvals, Superclick's context tools, settings control).
 
+
+## 2026-12-03 · OpenClaw through ACP: built
+
+Kirby said go. What changed from the Nov 12 proposal, and why:
+
+- **A typed instruction on an approval rejects the call, stops the turn (`session/cancel`), and sends the instruction as the next prompt**, in the same bubble. Only rejecting left the agent free to carry on with its plan before reading the note.
+- **One agent process for all projects.** ACP sessions are per folder on one connection, so `openclaw acp` starts on first use, is shared, and starts again (loading each project's session) if it exits.
+- **A project's agent is a setting; `/openclaw` or `/claude` in a request overrides it for that request.** Each project keeps a session per agent (`agent_sessions`), so switching back resumes where that agent left off. Existing Claude Code sessions carry over.
+- **Superclick offers the agent no file or terminal access of its own** (ACP's `fs` and `terminal` client capabilities are off): OpenClaw works in its Gateway's environment, and every risky step still comes to the bubble as a permission request.
+- **Untrusted-context warning sent as the first message of each session**, since ACP has no portable system prompt.
+- **Diffs are computed in the daemon** (line LCS with two lines of context, 80 lines shown) so the app only draws them.
+- **Richer bubble mockups first** (round 7: `mockup/rich-bubble.html`); the app side waits for Kirby's OK.
