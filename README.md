@@ -15,6 +15,7 @@ Your AI agents, attached to your cursor. Superclick (code name; working product 
 | M3: Coordinator | Built and reviewed (projects, routing steps 1–6, one-tap reroute that learns, summaries); first run pending |
 | M4: Follow (desktop) | Built and reviewed (notifications with Allow/Deny/reply, badge, "While you were away", daemon at login); first run pending |
 | M5: Context MCP server | Built and reviewed (`what_am_i_looking_at`, `recent_context`); first run pending |
+| OpenClaw via ACP | Built and reviewed (any ACP agent, richer bubble with diffs, plans and the agent's own options); first run with a real Gateway pending |
 
 ## M0: clickable mockup
 
@@ -132,6 +133,12 @@ Every Claude Code session gets two Superclick tools:
 - `recent_context` reads the rest of what your recent requests captured (full page, selection, outline) without asking, since you already sent it.
 
 **What to try**: summon over a long article, ask "summarize the first section", then follow up "now read the rest" and watch it call `recent_context`. Ask "what's on my screen now?" after switching windows to see the capture approval.
+
+## OpenClaw (and other ACP agents)
+
+Superclick drives any agent that speaks the Agent Client Protocol; OpenClaw is the first. The daemon starts `openclaw acp` (found on the PATH, in Homebrew or `~/.local/bin`, or at `SUPERCLICK_OPENCLAW_PATH`) and shares it across projects. The bubble shows the agent's plan, its tool calls with live status, and approval cards with diffs, the full command and the agent's own options, labelled by what they do. Typing in the card's field sends an instruction instead.
+
+**What to try**: start your OpenClaw Gateway and check that `openclaw acp` works in Terminal. Settings → Agents should show OpenClaw. Set a project's agent to OpenClaw in Projects, or start any request with `/openclaw`. Ask it to fix something small and watch the plan, the diff on the approval card, and "Allow once" vs "Always allow". Type an instruction on a card to see it redirect.
 
 ## Building the app with the daemon inside
 
