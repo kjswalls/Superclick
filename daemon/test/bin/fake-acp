@@ -1,0 +1,3 @@
+#!/bin/sh
+# Runs the stdio fake ACP agent next to this script (test only).
+exec bun run "$(dirname "$0")/fake-acp-agent.ts"
