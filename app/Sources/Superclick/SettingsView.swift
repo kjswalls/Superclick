@@ -76,6 +76,7 @@ struct SettingsView: View {
         Form {
             Section("Agents") {
                 ClaudeCodeStatusView(daemon: daemon)
+                OtherAgentsStatusView(daemon: daemon)
             }
 
             Section("Daemon") {

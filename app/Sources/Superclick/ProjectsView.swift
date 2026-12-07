@@ -112,6 +112,18 @@ private struct ProjectRow: View {
                         .buttonStyle(.borderless)
                 }
             }
+            // Which agent works on this project. "/openclaw" or "/claude" in a request picks the other one for that request.
+            if daemon.agents.count > 1 {
+                Picker("Agent", selection: Binding(
+                    get: { project.agent },
+                    set: { daemon.saveProject(id: project.id, name: project.name, agent: $0) }
+                )) {
+                    ForEach(daemon.agents) { a in
+                        Text(a.installed ? a.name : "\(a.name) (not installed)").tag(a.name)
+                    }
+                }
+                .help("Type /\(project.agent == "OpenClaw" ? "claude" : "openclaw") in a request to use the other agent just once.")
+            }
             if !project.summary.isEmpty {
                 Text(project.summary)
                     .font(.callout)

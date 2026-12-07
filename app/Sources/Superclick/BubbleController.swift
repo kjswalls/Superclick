@@ -297,7 +297,7 @@ final class BubbleController: NSObject, NSWindowDelegate {
             onSubmit: { [weak self] in self?.submit() },
             onClose: { [weak self] in self?.close() },
             onPaste: { [weak self] in self?.paste() },
-            onApproval: { [weak self] allow in self?.answerApproval(allow: allow) },
+            onApproval: { [weak self] allow, option in self?.answerApproval(allow: allow, option: option) },
             onMove: { [weak self] id, name, learn in self?.move(projectID: id, name: name, learn: learn) },
             onStop: { [weak self] in self?.stop() },
             onHeightChange: { [weak self] h in self?.resize(height: h) })
@@ -383,15 +383,19 @@ final class BubbleController: NSObject, NSWindowDelegate {
         }
     }
 
-    private func answerApproval(allow: Bool) {
+    /// From the bubble: Allow or Deny, one of the agent's own options, or (when something is typed) the typed instruction.
+    private func answerApproval(allow: Bool, option: ApprovalOption? = nil) {
         guard let model, let a = model.approval else { return }
         let typed = model.approvalReply.trimmingCharacters(in: .whitespacesAndNewlines)
-        answer(model, approval: a.id, allow: allow && typed.isEmpty, message: typed.isEmpty ? nil : typed)
+        if !typed.isEmpty { return answer(model, approval: a.id, allow: false, message: typed) }
+        // Only an option the card actually offered for this approval.
+        let picked = option.flatMap { o in a.options.first { $0.id == o.id } }
+        answer(model, approval: a.id, allow: picked?.isAllow ?? allow, message: nil, optionID: picked?.id)
     }
 
     /// Answers one approval, from the bubble or a notification.
-    func answer(_ m: BubbleModel, approval id: String, allow: Bool, message: String?) {
-        daemon.answerApproval(id: id, requestID: m.requestID, allow: allow, message: message)
+    func answer(_ m: BubbleModel, approval id: String, allow: Bool, message: String?, optionID: String? = nil) {
+        daemon.answerApproval(id: id, requestID: m.requestID, allow: allow, message: message, optionID: optionID)
         m.clearApproval(id: id)
         Notifier.shared.clear(approvalID: id)
         onBackgroundChange?()
