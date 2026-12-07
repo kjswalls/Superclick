@@ -5,6 +5,8 @@ import SuperclickCore
 struct RouteInfo: Equatable {
     var projectID: String
     var project: String
+    /// The folder the project's session runs in, for showing diff paths relative to it.
+    var cwd: String?
     var agent: String
     var reason: String
     /// explicit, path, rule, recent, model or fallback.
@@ -326,7 +328,7 @@ final class DaemonClient: ObservableObject {
             guard let id = a["id"] as? String, let name = a["name"] as? String else { return nil }
             return ProjectRef(id: id, name: name)
         }
-        return RouteInfo(projectID: id, project: name, agent: r["agent"] as? String ?? "Claude Code",
+        return RouteInfo(projectID: id, project: name, cwd: r["cwd"] as? String, agent: r["agent"] as? String ?? "Claude Code",
                          reason: r["reason"] as? String ?? "", step: r["step"] as? String ?? "",
                          confidence: (r["confidence"] as? NSNumber)?.doubleValue, ask: ask)
     }
@@ -356,7 +358,7 @@ final class DaemonClient: ObservableObject {
         }
         return PendingApproval(id: id, tool: a["tool"] as? String ?? "", summary: summary,
                                detail: a["detail"] as? String ?? summary, options: options, kind: a["kind"] as? String,
-                               diffs: diffs, command: command)
+                               diffs: diffs, command: command, extra: a["extra"] as? String)
     }
 
     private static func toolCall(_ c: [String: Any]) -> ToolCallLine? {

@@ -8,7 +8,7 @@ import type {
   AgentAdapter, AgentEvent, AgentSession, Approval, ApprovalExtras, ApprovalOption, PlanStep, SendInput, StartOptions, ToolCallView,
 } from "./adapter.ts";
 import { EventQueue } from "./claudeCode.ts";
-import { diffText, fileDiff, type FileDiff } from "./diff.ts";
+import { diffText, fileDiff, visible, type FileDiff } from "./diff.ts";
 import { executable, version } from "./findClaude.ts";
 
 // One adapter for every agent that speaks the Agent Client Protocol (ACP):
@@ -490,7 +490,7 @@ export class AcpSession implements AgentSession {
         return;
       }
       case "plan":
-        turn.events.push({ type: "plan", entries: u.entries.slice(0, 30).map((e) => ({ content: e.content.slice(0, 300), status: e.status })) });
+        turn.events.push({ type: "plan", entries: u.entries.slice(0, 30).map((e) => ({ content: visible(e.content.slice(0, 300)), status: e.status })) });
         return;
       default:
         return;
@@ -515,11 +515,13 @@ export class AcpSession implements AgentSession {
     const diffs = callDiffs(turn, call);
     turn.sawTool = true;
     turn.events.push({ type: "toolcall", call: toolView(call, diffs) });
-    const options: ApprovalOption[] = p.options.slice(0, 6).map((o) => ({ id: o.optionId, name: o.name.slice(0, 60), kind: o.kind }));
+    // Each option once; names shown as text only.
+    const options: ApprovalOption[] = p.options.filter((o, i, all) => all.findIndex((x) => x.optionId === o.optionId) === i)
+      .slice(0, 6).map((o) => ({ id: o.optionId, name: visible(o.name.slice(0, 60)), kind: o.kind }));
     const extras = approvalExtras(call, options, diffs);
     const approvalId = randomUUID();
     turn.events.push({
-      type: "approval", approvalId, tool: toolLabel(call), summary: (call.title || toolLabel(call)).slice(0, 200), detail: approvalText(call, extras), ...extras,
+      type: "approval", approvalId, tool: toolLabel(call), summary: visible((call.title || toolLabel(call)).slice(0, 200)), detail: approvalText(call, extras), ...extras,
     });
     const decision = await new Promise<Approval>((resolve) => {
       const close = (reason: string) => {
@@ -560,8 +562,15 @@ const CLOSED = "\u0000closed";
 export function pickOption(options: ApprovalOption[], d: Approval): ApprovalOption | undefined {
   const named = d.optionId ? options.find((o) => o.id === d.optionId) : undefined;
   if (named) return named;
-  if (d.allow) return options.find((o) => o.kind === "allow_once") ?? options.find((o) => isAllow(o.kind));
+  // A plain Allow (from a notification, say) only ever means "once", never "always".
+  // With no "once" to give, the agent is told the question was cancelled rather than given "always".
+  if (d.allow) return options.find((o) => o.kind === "allow_once");
   return options.find((o) => o.kind === "reject_once") ?? options.find((o) => isReject(o.kind));
+}
+
+/** Only ACP's own kinds; anything else the agent says is "other". */
+function kindOf(c: acp.ToolCall): string {
+  return c.kind && c.kind in KIND_LABEL ? c.kind : "other";
 }
 
 const KIND_LABEL: Record<string, string> = {
@@ -589,8 +598,8 @@ function callDiffs(turn: Turn, c: acp.ToolCall): FileDiff[] {
 export function toolView(c: acp.ToolCall, diffs: FileDiff[] = []): ToolCallView {
   const view: ToolCallView = {
     id: c.toolCallId,
-    title: (c.title || toolLabel(c)).replace(/\s+/g, " ").slice(0, 160),
-    kind: c.kind ?? "other",
+    title: visible((c.title || toolLabel(c)).replace(/\s+/g, " ").slice(0, 160)),
+    kind: kindOf(c),
     status: c.status ?? "pending",
   };
   if (diffs.length) {
@@ -612,14 +621,16 @@ function commandOf(c: acp.ToolCall): { line: string; cwd?: string } | undefined 
   const line = typeof cmd === "string" ? [cmd, ...args.map(quote)].join(" ") : Array.isArray(cmd) ? cmd.map(String).map(quote).join(" ") : undefined;
   if (!line) return undefined;
   const cwd = typeof r.cwd === "string" ? r.cwd : typeof r.workdir === "string" ? r.workdir : undefined;
-  return { line: line.slice(0, 6000), ...(cwd ? { cwd } : {}) };
+  return { line: visible(line.slice(0, 6000), true), ...(cwd ? { cwd: visible(cwd) } : {}) };
 }
 
 function approvalExtras(c: acp.ToolCall, options: ApprovalOption[], diffs: FileDiff[]): ApprovalExtras {
-  const extras: ApprovalExtras = { options, kind: c.kind ?? "other" };
+  const extras: ApprovalExtras = { options, kind: kindOf(c) };
   if (diffs.length) extras.diffs = diffs;
   const command = c.kind === "execute" || !diffs.length ? commandOf(c) : undefined;
   if (command) extras.command = command;
+  const extra = extraText(c, extras);
+  if (extra) extras.extra = extra;
   return extras;
 }
 
@@ -632,14 +643,21 @@ function approvalText(c: acp.ToolCall, x: ApprovalExtras): string {
   const parts: string[] = [];
   if (x.command) parts.push(`$ ${x.command.line}${x.command.cwd ? `\n(in ${x.command.cwd})` : ""}`);
   for (const d of x.diffs ?? []) parts.push(diffText(d));
+  if (x.extra) parts.push(x.extra);
+  if (!parts.length) parts.push(visible(c.title || toolLabel(c)));
+  return cap(parts.join("\n\n"));
+}
+
+/** What the card's command and diffs don't show: the agent's own note, and any other raw input (env, flags…). */
+function extraText(c: acp.ToolCall, x: ApprovalExtras): string | undefined {
+  const parts: string[] = [];
   for (const item of c.content ?? []) if (item.type === "content" && item.content.type === "text") parts.push(item.content.text);
-  // Anything in the raw input beyond what's shown above (env, flags…) is shown too, so nothing is approved unseen.
   const raw = c.rawInput && typeof c.rawInput === "object" ? (c.rawInput as Record<string, unknown>) : undefined;
   const shown = new Set(x.command ? ["command", "cmd", "args", "cwd", "workdir"] : []);
   const rest = raw ? Object.fromEntries(Object.entries(raw).filter(([k]) => !shown.has(k))) : undefined;
   if (x.diffs?.length) for (const k of ["path", "file_path", "oldText", "newText", "old_string", "new_string", "content"]) delete rest?.[k];
   if (rest && Object.keys(rest).length) parts.push(JSON.stringify(rest, null, 2));
-  else if (!parts.length && c.rawInput !== undefined && !raw) parts.push(JSON.stringify(c.rawInput, null, 2));
-  if (!parts.length) parts.push(c.title || toolLabel(c));
-  return cap(parts.join("\n\n"));
+  else if (!x.command && !x.diffs?.length && c.rawInput !== undefined && !raw) parts.push(JSON.stringify(c.rawInput, null, 2));
+  const text = parts.join("\n\n").trim();
+  return text ? visible(text.length > 6000 ? text.slice(0, 6000) + `\n… (${text.length - 6000} more characters)` : text, true) : undefined;
 }

@@ -50,6 +50,8 @@ struct PendingApproval: Equatable, Identifiable {
     var kind: String?
     var diffs: [FileDiffView] = []
     var command: CommandView?
+    /// Everything else the agent sent with the call (its note, env, flags), shown whole.
+    var extra: String?
 }
 
 /// A choice an ACP agent offers on an approval.
@@ -63,7 +65,7 @@ struct ApprovalOption: Equatable, Identifiable {
 }
 
 /// A file change the daemon has already diffed; the bubble only draws it.
-struct FileDiffView: Equatable, Identifiable {
+struct FileDiffView: Equatable {
     struct Line: Equatable {
         /// " " context, "+" added, "-" removed, "@" a gap or header.
         var op: String
@@ -76,7 +78,6 @@ struct FileDiffView: Equatable, Identifiable {
     var created: Bool
     var lines: [Line]
     var truncated: Int
-    var id: String { path }
 }
 
 struct CommandView: Equatable {
@@ -129,6 +130,8 @@ final class BubbleModel: ObservableObject {
         didSet {
             let remaining = Set(approvals.map(\.id))
             for a in oldValue where !remaining.contains(a.id) { Notifier.shared.clear(approvalID: a.id) }
+            // Text typed for one approval never carries over to the next.
+            if oldValue.first?.id != approvals.first?.id { approvalReply = "" }
         }
     }
     @Published var approvalReply = ""
@@ -501,11 +504,12 @@ final class BubbleModel: ObservableObject {
         case .tool(let summary):
             pushTool(summary)
         case .toolCall(let call):
+            // Every call keeps its place; the bubble shows the latest few.
             if let i = toolCalls.firstIndex(where: { $0.id == call.id }) {
                 toolCalls[i] = call
             } else {
                 toolCalls.append(call)
-                if toolCalls.count > 6 { toolCalls.removeFirst(toolCalls.count - 6) }
+                if toolCalls.count > 200 { toolCalls.removeFirst(toolCalls.count - 200) }
             }
         case .plan(let steps):
             plan = steps
@@ -533,7 +537,7 @@ final class BubbleModel: ObservableObject {
             if let r = snap.route { route = r }
             replyText = snap.text
             toolLines = Array(snap.tools.suffix(4))
-            toolCalls = Array(snap.toolCalls.suffix(6))
+            toolCalls = snap.toolCalls
             plan = snap.plan
             approvals = snap.approvals
             // What happened while the app was away still gets its notification.

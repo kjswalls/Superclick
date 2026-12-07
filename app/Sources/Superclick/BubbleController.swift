@@ -297,7 +297,7 @@ final class BubbleController: NSObject, NSWindowDelegate {
             onSubmit: { [weak self] in self?.submit() },
             onClose: { [weak self] in self?.close() },
             onPaste: { [weak self] in self?.paste() },
-            onApproval: { [weak self] allow, option in self?.answerApproval(allow: allow, option: option) },
+            onApproval: { [weak self] id, allow, option in self?.answerApproval(approvalID: id, allow: allow, option: option) },
             onMove: { [weak self] id, name, learn in self?.move(projectID: id, name: name, learn: learn) },
             onStop: { [weak self] in self?.stop() },
             onHeightChange: { [weak self] h in self?.resize(height: h) })
@@ -331,7 +331,8 @@ final class BubbleController: NSObject, NSWindowDelegate {
         }
         var y = placeAbove ? anchor.y + 8 - BubbleView.margin : anchor.y - offset.y - height + BubbleView.margin
         x = min(max(x, visible.minX), visible.maxX - width)
-        y = min(max(y, visible.minY), visible.maxY - height)
+        // When the bubble is taller than the screen, its bottom (the approval's buttons and the typed field) stays on screen.
+        y = max(min(y, visible.maxY - height), visible.minY)
         panel.setFrame(NSRect(x: x, y: y, width: width, height: height), display: true)
     }
 
@@ -384,13 +385,17 @@ final class BubbleController: NSObject, NSWindowDelegate {
     }
 
     /// From the bubble: Allow or Deny, one of the agent's own options, or (when something is typed) the typed instruction.
-    private func answerApproval(allow: Bool, option: ApprovalOption? = nil) {
-        guard let model, let a = model.approval else { return }
+    /// `approvalID` is the card that was clicked: if another approval has taken its place since, the click is ignored.
+    private func answerApproval(approvalID: String, allow: Bool, option: ApprovalOption?) {
+        guard let model, let a = model.approval, a.id == approvalID else { return }
         let typed = model.approvalReply.trimmingCharacters(in: .whitespacesAndNewlines)
         if !typed.isEmpty { return answer(model, approval: a.id, allow: false, message: typed) }
-        // Only an option the card actually offered for this approval.
-        let picked = option.flatMap { o in a.options.first { $0.id == o.id } }
-        answer(model, approval: a.id, allow: picked?.isAllow ?? allow, message: nil, optionID: picked?.id)
+        if let option {
+            // Only an option this approval offered; never a guess.
+            guard let picked = a.options.first(where: { $0.id == option.id && $0.kind == option.kind }) else { return }
+            return answer(model, approval: a.id, allow: picked.isAllow, message: nil, optionID: picked.id)
+        }
+        answer(model, approval: a.id, allow: allow, message: nil)
     }
 
     /// Answers one approval, from the bubble or a notification.

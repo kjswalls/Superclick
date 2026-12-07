@@ -29,7 +29,18 @@ const MAX_SHOWN = 80;
 const MAX_LINE_CHARS = 400;
 
 const split = (t: string) => (t === "" ? [] : t.replace(/\r\n/g, "\n").replace(/\n$/, "").split("\n"));
-const clip = (t: string) => (t.length > MAX_LINE_CHARS ? t.slice(0, MAX_LINE_CHARS) + "…" : t);
+const clip = (t: string) => visible(t.length > MAX_LINE_CHARS ? t.slice(0, MAX_LINE_CHARS) + "…" : t);
+
+/**
+ * Agent text made safe to show: control and invisible format characters (bidi
+ * overrides, zero-width spaces, carriage returns, escape codes) become visible
+ * ⟨U+202E⟩ marks, so they can't disguise a command or a diff line. Newlines
+ * stay when `keepNewlines`.
+ */
+export function visible(t: string, keepNewlines = false): string {
+  return t.replace(/[\p{Cc}\p{Cf}\u2028\u2029]/gu, (ch) =>
+    keepNewlines && ch === "\n" ? ch : ch === "\t" ? "  " : `⟨U+${ch.codePointAt(0)!.toString(16).toUpperCase().padStart(4, "0")}⟩`);
+}
 
 /** The edit script between two line lists, by longest common subsequence after trimming the shared ends. */
 function script(a: string[], b: string[]): DiffLine[] {
@@ -89,7 +100,7 @@ export function fileDiff(path: string, oldText: string | null | undefined, newTe
     lines.push({ ...l, text: clip(l.text) });
   });
   const shown = lines.slice(0, MAX_SHOWN);
-  return { path, added, removed, created, lines: shown, truncated: lines.length - shown.length };
+  return { path: visible(path), added, removed, created, lines: shown, truncated: lines.length - shown.length };
 }
 
 /** The diff as plain unified-style text, for the plain approval card and notifications. */

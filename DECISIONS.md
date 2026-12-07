@@ -182,3 +182,17 @@ Ten findings, all fixed in the daemon (the last one's app half lands with the bu
 - **Agent processes are killed synchronously when the daemon exits.**
 - **Every prompt carries a one-line untrusted-context reminder**, not only the first.
 - **Approval cards show arguments quoted and any raw-input fields beyond the command** (env, flags). The app will label the agent's buttons by kind (allow / always / reject) next to the agent's wording.
+
+## 2026-12-07 · The richer bubble, and its adversarial review
+
+Kirby approved the round 7 mockups. The Mac app now shows the agent's plan, its tool calls with live status, and an approval card with diffs, the command and the agent's own options. The review found 18 issues; all are fixed. The ones that changed a decision:
+
+- **Option buttons use Superclick's own words per kind** ("Allow once", "Always allow", "Reject", "Always reject"). The agent's wording follows in grey, so an "always" can't pass for a "once".
+- **A plain Allow (from a notification or the catch-up window) only ever means allow once.** If the agent offers no "once", the question is answered cancelled.
+- **Nothing is approved unseen.**
+  - The daemon sends the agent's note and any extra raw input (env, flags) as a separate `extra` field, shown whole.
+  - Diff lines wrap instead of being cut.
+  - Paths show in full, relative to the project, and paths outside it are flagged.
+  - Control and invisible characters (bidi overrides, zero-width, `\r`) in any agent text become visible ⟨U+…⟩ marks.
+- **A click answers the approval it was made on**, never one that has moved up in the meantime.
+- **The bubble keeps its buttons on screen.** While an approval waits, the reply, plan and tool lines shrink, and a bubble taller than the screen keeps its bottom visible.

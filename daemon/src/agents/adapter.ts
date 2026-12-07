@@ -61,6 +61,8 @@ export interface ApprovalExtras {
   diffs?: FileDiff[];
   /** A command to run, and where. */
   command?: { line: string; cwd?: string };
+  /** Everything else the agent sent with the call (its note, env, flags), shown whole so nothing is approved unseen. */
+  extra?: string;
 }
 
 export interface Approval {

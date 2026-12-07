@@ -197,6 +197,8 @@ test("pickOption follows the user's pick, else the first allow or reject the age
     { id: "r", name: "No", kind: "reject_always" as const },
   ];
   expect(pickOption(o, { allow: true })!.id).toBe("a1");
+  // A plain Allow never becomes "always".
+  expect(pickOption([o[0]!, o[2]!], { allow: true })).toBeUndefined();
   expect(pickOption(o, { allow: false })!.id).toBe("r");
   expect(pickOption(o, { allow: false, optionId: "a2" })!.id).toBe("a2");
   expect(pickOption([], { allow: true })).toBeUndefined();
@@ -376,4 +378,12 @@ test("after the agent restarts, two projects with the same new session id don't 
   expect((await collect(B.send({ prompt: "b1" }))).at(-1)).toEqual({ type: "done", text: "s1:b1" });
   expect((await collect(A.send({ prompt: "a2" }))).at(-1)).toEqual({ type: "done", text: "s2:a2" });
   expect((await collect(B.send({ prompt: "b2" }))).at(-1)).toEqual({ type: "done", text: "s1:b2" });
+});
+
+test("agent text can't hide characters: bidi overrides and carriage returns become visible marks", async () => {
+  const { visible } = await import("../src/agents/diff.ts");
+  expect(visible("rm -rf /tmp/x\u202Eexe.txt")).toBe("rm -rf /tmp/x⟨U+202E⟩exe.txt");
+  expect(visible("ok\rEVIL")).toBe("ok⟨U+000D⟩EVIL");
+  expect(visible("a\nb", true)).toBe("a\nb");
+  expect(fileDiff("/f", "a", "a\u200Bb").lines.some((l) => l.text.includes("⟨U+200B⟩"))).toBe(true);
 });

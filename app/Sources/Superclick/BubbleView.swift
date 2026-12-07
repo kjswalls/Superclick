@@ -10,7 +10,7 @@ struct BubbleView: View {
     var onSubmit: () -> Void
     var onClose: () -> Void
     var onPaste: () -> Void
-    var onApproval: (Bool, ApprovalOption?) -> Void
+    var onApproval: (_ approvalID: String, _ allow: Bool, _ option: ApprovalOption?) -> Void
     /// Move the request: a project id or a typed name, and whether the move should teach a rule.
     var onMove: (String?, String?, Bool) -> Void
     var onStop: () -> Void
@@ -46,7 +46,7 @@ struct BubbleView: View {
                         .foregroundStyle(model.request.isEmpty ? Color.secondary : Color.accentColor)
                 }
                 .buttonStyle(.plain)
-                .help(daemon.isConnected ? "Send to Claude Code" : "Copy the request with its context")
+                .help(daemon.isConnected ? "Send to \(model.agentName)" : "Copy the request with its context")
                 .disabled(model.isBusy || model.request.trimmingCharacters(in: .whitespaces).isEmpty)
             }
             .padding(.leading, 18)
@@ -88,7 +88,7 @@ struct BubbleView: View {
     private var footer: some View {
         HStack(spacing: 8) {
             AgentMark()
-            Text("Claude Code")
+            Text(model.agentName)
                 .font(.system(size: 12, weight: .medium))
             Text(daemon.state.label)
                 .font(.system(size: 11.5))
@@ -116,7 +116,7 @@ struct ReplyView: View {
     @ObservedObject var model: BubbleModel
     var projects: [ProjectInfo]
     var onPaste: () -> Void
-    var onApproval: (Bool, ApprovalOption?) -> Void
+    var onApproval: (_ approvalID: String, _ allow: Bool, _ option: ApprovalOption?) -> Void
     var onMove: (String?, String?, Bool) -> Void
     var onStop: () -> Void
     @FocusState private var replyFocused: Bool
@@ -141,7 +141,8 @@ struct ReplyView: View {
             if model.showMove { moveField }
 
             // ACP agents: the agent's plan, ticking off as it goes.
-            if !model.plan.isEmpty { PlanView(steps: model.plan) }
+            // While an approval waits, the plan shrinks to its current step so the card fits.
+            if !model.plan.isEmpty { PlanView(steps: model.plan, slim: model.approval != nil) }
 
             if model.toolCalls.isEmpty {
                 ForEach(Array(model.toolLines.enumerated()), id: \.offset) { _, line in
@@ -154,7 +155,7 @@ struct ReplyView: View {
             } else {
                 // One quiet line per tool call, updated in place with its status (and an edit's size).
                 VStack(alignment: .leading, spacing: 2) {
-                    ForEach(model.toolCalls) { ToolCallRow(call: $0) }
+                    ForEach(model.toolCalls.suffix(model.approval == nil ? 6 : 3)) { ToolCallRow(call: $0) }
                 }
             }
 
@@ -176,7 +177,7 @@ struct ReplyView: View {
                             .frame(maxWidth: .infinity, alignment: .leading)
                         Color.clear.frame(height: 1).id("end")
                     }
-                    .frame(maxHeight: 320)
+                    .frame(maxHeight: model.approval == nil ? 320 : 110)
                     .fixedSize(horizontal: false, vertical: true)
                     .onChange(of: model.replyText) { _, _ in
                         if model.isBusy { proxy.scrollTo("end", anchor: .bottom) }
@@ -281,7 +282,7 @@ struct ReplyView: View {
     }
 
     private func approvalCard(_ a: PendingApproval) -> some View {
-        let typed = !model.approvalReply.trimmingCharacters(in: .whitespaces).isEmpty
+        let typed = !model.approvalReply.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         return VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 6) {
                 Image(systemName: "hand.raised.fill").foregroundStyle(Color(hex: 0xD2832A))
@@ -289,7 +290,7 @@ struct ReplyView: View {
                     .font(.system(size: 12.5, weight: .semibold))
                     .lineLimit(1)
                     .truncationMode(.middle)
-                if let kind = a.kind {
+                if let kind = a.kind.flatMap(Self.kindLabel) {
                     Text(kind)
                         .font(.system(size: 10.5, weight: .medium))
                         .foregroundStyle(.secondary)
@@ -309,18 +310,22 @@ struct ReplyView: View {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 6) {
                         if let c = a.command { CommandBlock(command: c) }
-                        ForEach(a.diffs) { DiffBlock(diff: $0) }
+                        ForEach(Array(a.diffs.enumerated()), id: \.offset) { _, d in DiffBlock(diff: d, cwd: model.route?.cwd) }
                     }
                 }
                 .frame(maxHeight: 220)
                 .fixedSize(horizontal: false, vertical: true)
-                // Anything else the agent sent (env, flags, its own note) stays visible below.
-                if let extra = Self.extraDetail(a), !extra.isEmpty {
-                    Text(extra)
-                        .font(.system(size: 11.5))
-                        .foregroundStyle(.secondary)
-                        .lineLimit(4)
-                        .textSelection(.enabled)
+                // Anything else the agent sent (its note, env, flags), whole: nothing is approved unseen.
+                if let extra = a.extra, !extra.isEmpty {
+                    ScrollView {
+                        Text(extra)
+                            .font(.system(size: 11.5, design: .monospaced))
+                            .foregroundStyle(.secondary)
+                            .textSelection(.enabled)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    .frame(maxHeight: 90)
+                    .fixedSize(horizontal: false, vertical: true)
                 }
             } else {
                 // The whole input, never cut short: the end of a command is where trouble hides.
@@ -336,22 +341,31 @@ struct ReplyView: View {
                 .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 6))
             }
             if !typed {
-                HStack(spacing: 6) {
-                    if a.options.isEmpty {
-                        Button("Allow") { onApproval(true, nil) }
+                if a.options.isEmpty {
+                    HStack(spacing: 6) {
+                        Button("Allow") { onApproval(a.id, true, nil) }
                             .buttonStyle(.borderedProminent)
                             .keyboardShortcut(.return, modifiers: .command)
-                        Button("Deny") { onApproval(false, nil) }
-                    } else {
-                        // The agent's own choices. The first "allow once" is the default (⌘↩).
-                        let primary = a.options.first { $0.kind == "allow_once" }?.id
-                        ForEach(a.options) { o in
-                            OptionButton(option: o, primary: o.id == primary) { onApproval(o.isAllow, o) }
-                        }
+                        Button("Deny") { onApproval(a.id, false, nil) }
+                        Spacer()
                     }
-                    Spacer()
+                    .controlSize(.small)
+                } else {
+                    // The agent's own choices, in a row when they fit and stacked when they don't.
+                    // The first "allow once" is the default (⌘↩); no other button takes that key.
+                    let primary = a.options.first { $0.kind == "allow_once" }?.id
+                    let buttons = ForEach(a.options) { o in
+                        OptionButton(option: o, primary: o.id == primary) { onApproval(a.id, o.isAllow, o) }
+                    }
+                    ViewThatFits(in: .horizontal) {
+                        HStack(spacing: 6) {
+                            buttons
+                            Spacer(minLength: 0)
+                        }
+                        VStack(alignment: .leading, spacing: 4) { buttons }
+                    }
+                    .controlSize(.small)
                 }
-                .controlSize(.small)
             }
             // Every choice also takes typed input (DECISIONS).
             HStack(spacing: 6) {
@@ -359,9 +373,9 @@ struct ReplyView: View {
                     .textFieldStyle(.roundedBorder)
                     .font(.system(size: 12.5))
                     .focused($replyFocused)
-                    .onSubmit { if typed { onApproval(false, nil) } }
+                    .onSubmit { if typed { onApproval(a.id, false, nil) } }
                 if typed {
-                    Button("Send instead") { onApproval(false, nil) }
+                    Button("Send instead") { onApproval(a.id, false, nil) }
                         .buttonStyle(.borderedProminent)
                         .keyboardShortcut(.return, modifiers: .command)
                         .controlSize(.small)
@@ -373,19 +387,10 @@ struct ReplyView: View {
         .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(Color(hex: 0xF0B04B, opacity: 0.3)))
     }
 
-    /// The parts of the plain detail the diff and command blocks don't already show (the daemon puts them after a blank line).
-    static func extraDetail(_ a: PendingApproval) -> String? {
-        let parts = a.detail.components(separatedBy: "\n\n")
-        let rest = parts.filter { p in
-            let t = p.trimmingCharacters(in: .whitespacesAndNewlines)
-            if t.isEmpty { return false }
-            if let c = a.command, t.hasPrefix("$ \(c.line)") || t.hasPrefix("(in ") { return false }
-            if a.diffs.contains(where: { t.hasPrefix($0.path) }) { return false }
-            // Diff bodies: every line starts with a diff marker.
-            if t.split(separator: "\n").allSatisfy({ $0.hasPrefix("+ ") || $0.hasPrefix("- ") || $0.hasPrefix("  ") || $0.hasPrefix("@@") || $0.hasPrefix("… ") || $0 == "+" || $0 == "-" }) { return false }
-            return true
-        }
-        return rest.isEmpty ? nil : rest.joined(separator: "\n\n")
+    /// App-owned words for ACP's tool kinds; anything else isn't shown.
+    static func kindLabel(_ kind: String) -> String? {
+        ["read": "read", "edit": "edit", "delete": "delete", "move": "move", "search": "search",
+         "execute": "command", "fetch": "web", "think": "think", "switch_mode": "mode"][kind]
     }
 
     /// Inline Markdown (bold, code, links) with the line breaks kept.
@@ -446,21 +451,40 @@ struct OptionButton: View {
         }
     }
 
-    private var kindLabel: String {
+    /// Superclick's own words for what the button does; the agent's wording only follows in grey.
+    private var label: String {
         switch option.kind {
-        case "allow_once": return "Allows this once"
-        case "allow_always": return "Allows this and similar requests from now on, without asking"
-        case "reject_always": return "Rejects this and similar requests from now on"
-        default: return "Rejects this"
+        case "allow_once": return "Allow once"
+        case "allow_always": return "Always allow"
+        case "reject_always": return "Always reject"
+        default: return "Reject"
+        }
+    }
+
+    private var help: String {
+        switch option.kind {
+        case "allow_once": return "Allows this once."
+        case "allow_always": return "Allows this and similar requests from now on, without asking."
+        case "reject_always": return "Rejects this and similar requests from now on."
+        default: return "Rejects this."
         }
     }
 
     var body: some View {
+        let agentWords = option.name.caseInsensitiveCompare(label) == .orderedSame ? nil : option.name
         let button = Button(action: action) {
-            Label(option.name, systemImage: symbol)
-                .foregroundStyle(option.isAllow ? AnyShapeStyle(primary ? Color.white : Color.primary) : AnyShapeStyle(Color(hex: 0xC8323C)))
+            HStack(spacing: 4) {
+                Label(label, systemImage: symbol)
+                    .foregroundStyle(option.isAllow ? AnyShapeStyle(primary ? Color.white : Color.primary) : AnyShapeStyle(Color.red))
+                if let agentWords {
+                    Text("· \(agentWords)")
+                        .foregroundStyle(primary ? AnyShapeStyle(Color.white.opacity(0.75)) : AnyShapeStyle(.secondary))
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                }
+            }
         }
-        .help(kindLabel)
+        .help(help + (agentWords.map { " The agent calls it \u{201C}\($0)\u{201D}." } ?? ""))
         if primary {
             button.buttonStyle(.borderedProminent).keyboardShortcut(.return, modifiers: .command)
         } else {
@@ -472,6 +496,16 @@ struct OptionButton: View {
 /// The agent's step list: done steps struck through, the current one in bold.
 struct PlanView: View {
     var steps: [PlanStep]
+    /// Only the current step (while an approval needs the room).
+    var slim = false
+
+    /// At most six steps around the current one, or just the current one when slim.
+    private var shown: [PlanStep] {
+        let current = steps.firstIndex { $0.status == "in_progress" } ?? steps.firstIndex { $0.status != "completed" } ?? max(steps.count - 1, 0)
+        if slim { return steps.isEmpty ? [] : [steps[current]] }
+        let start = max(0, min(current - 2, steps.count - 6))
+        return Array(steps[start..<min(steps.count, start + 6)])
+    }
 
     var body: some View {
         let done = steps.filter { $0.status == "completed" }.count
@@ -481,7 +515,7 @@ struct PlanView: View {
                 Spacer()
                 Text("\(min(done + 1, steps.count)) of \(steps.count)").font(.system(size: 11)).foregroundStyle(.secondary)
             }
-            ForEach(Array(steps.enumerated()), id: \.offset) { _, step in
+            ForEach(Array(shown.enumerated()), id: \.offset) { _, step in
                 HStack(alignment: .firstTextBaseline, spacing: 6) {
                     StatusDot(status: step.status)
                     Text(step.content)
@@ -534,8 +568,8 @@ struct ToolCallRow: View {
                 .truncationMode(.middle)
             Spacer(minLength: 4)
             if let a = call.added, let r = call.removed {
-                Text("+\(a)").foregroundStyle(Color(hex: 0x12794E))
-                Text("−\(r)").foregroundStyle(Color(hex: 0xA8303A))
+                Text("+\(a)").foregroundStyle(Color.green)
+                Text("−\(r)").foregroundStyle(Color.red)
             }
         }
         .font(.system(size: 11, design: .monospaced))
@@ -545,14 +579,33 @@ struct ToolCallRow: View {
 /// A file's diff on the dark code background, as in the round 7 mockup.
 struct DiffBlock: View {
     var diff: FileDiffView
+    /// The project's folder: paths inside it show relative to it, and paths outside it are flagged.
+    var cwd: String?
+
+    private var inside: Bool {
+        guard let cwd else { return true }
+        let base = cwd.hasSuffix("/") ? cwd : cwd + "/"
+        return diff.path.hasPrefix(base)
+    }
+
+    /// The whole path (relative inside the project), never shortened to its last parts.
+    private var shownPath: String {
+        if let cwd, inside { return String(diff.path.dropFirst(cwd.hasSuffix("/") ? cwd.count : cwd.count + 1)) }
+        return ProjectRowPath.tilde(diff.path)
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack {
-                Text(BubbleModel.shortPath(diff.path) + (diff.created ? " (new)" : ""))
+                if !inside {
+                    Text("outside the project")
+                        .foregroundStyle(Color(hex: 0xF0B04B))
+                }
+                Text(shownPath + (diff.created ? " (new)" : ""))
                     .foregroundStyle(Color(hex: 0x8B90A0))
                     .lineLimit(1)
                     .truncationMode(.middle)
+                    .help(diff.path)
                 Spacer()
                 Text("+\(diff.added)").foregroundStyle(Color(hex: 0x6FD9A8))
                 Text("−\(diff.removed)").foregroundStyle(Color(hex: 0xF59AA0))
@@ -577,10 +630,10 @@ struct DiffBlock: View {
                         Text(l.op == " " ? " " : (l.op == "-" ? "−" : "+"))
                             .foregroundStyle(l.op == "+" ? Color(hex: 0x6FD9A8) : Color(hex: 0xF59AA0))
                             .frame(width: 12, alignment: .leading)
+                        // Long lines wrap: the end of a line is where trouble hides.
                         Text(l.text)
                             .foregroundStyle(Color(hex: 0xD7DAE0))
-                            .lineLimit(1)
-                            .truncationMode(.tail)
+                            .fixedSize(horizontal: false, vertical: true)
                         Spacer(minLength: 0)
                     }
                     .background(l.op == "+" ? Color(hex: 0x2EAA6E, opacity: 0.18) : l.op == "-" ? Color(hex: 0xDC4650, opacity: 0.18) : .clear)

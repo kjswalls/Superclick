@@ -118,11 +118,12 @@ private struct ProjectRow: View {
                     get: { project.agent },
                     set: { daemon.saveProject(id: project.id, name: project.name, agent: $0) }
                 )) {
-                    ForEach(daemon.agents) { a in
+                    // Only agents on this Mac (and the current one, even if it was uninstalled).
+                    ForEach(daemon.agents.filter { $0.installed || $0.name == project.agent }) { a in
                         Text(a.installed ? a.name : "\(a.name) (not installed)").tag(a.name)
                     }
                 }
-                .help("Type /\(project.agent == "OpenClaw" ? "claude" : "openclaw") in a request to use the other agent just once.")
+                .help("Type /openclaw or /claude in a request to use that agent just once.")
             }
             if !project.summary.isEmpty {
                 Text(project.summary)
