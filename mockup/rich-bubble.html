@@ -1,0 +1,232 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Superclick · richer bubble mockup</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400;500;600&family=JetBrains+Mono:wght@400;600&display=swap">
+<style>
+/* Mockup round 7: the richer bubble for ACP agents (OpenClaw). Static frames; same tokens as index.html. ?theme=dark for dark. */
+:root {
+  --fg: #151922; --accent: #2F52F0; --ok: #17905F; --warn: #C9711A; --danger: #C8323C;
+  --wall-a: #9DB4D9; --wall-b: #D9C4B8;
+  --bubble-fg: #161A22; --bubble-muted: #626A7B; --bubble-line: rgba(20,24,34,.10);
+  --glass-a: rgba(255,255,255,.72); --glass-b: rgba(240,242,247,.62); --glass-edge: rgba(255,255,255,.55); --glass-hi: rgba(255,255,255,.9);
+  --chip-glass: rgba(110,118,140,.11); --engrave-hi: rgba(255,255,255,.6); --engrave-lo: rgba(0,0,0,.28);
+  --code-bg: #1E1F24; --code-fg: #D7DAE0; --code-dim: #6E7381;
+  --add-bg: rgba(46,170,110,.16); --add-fg: #12794E; --del-bg: rgba(200,50,60,.12); --del-fg: #A8303A;
+  --p-shop: #17905F;
+  --f-mac: -apple-system, BlinkMacSystemFont, "Instrument Sans", "Segoe UI", sans-serif;
+  --f-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+:root[data-theme="dark"] {
+  --fg: #E6E9F0; --accent: #8197FF; --ok: #43C08A; --warn: #E59A4E; --danger: #F06A72;
+  --wall-a: #23324F; --wall-b: #4A3A3A;
+  --bubble-fg: #ECEEF3; --bubble-muted: #9CA3B4; --bubble-line: rgba(255,255,255,.10);
+  --glass-a: rgba(48,50,62,.6); --glass-b: rgba(24,26,34,.56); --glass-edge: rgba(255,255,255,.09); --glass-hi: rgba(255,255,255,.13);
+  --chip-glass: rgba(255,255,255,.07); --engrave-hi: rgba(255,255,255,.16); --engrave-lo: rgba(0,0,0,.55);
+  --add-bg: rgba(67,192,138,.16); --add-fg: #6FD9A8; --del-bg: rgba(240,106,114,.14); --del-fg: #F59AA0;
+  --p-shop: #43C08A;
+  color-scheme: dark;
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; }
+body { font: 13px/1.45 var(--f-mac); color: var(--fg); }
+.stage {
+  width: 1560px; padding: 40px 40px 48px; position: relative; overflow: hidden;
+  background: radial-gradient(1200px 700px at 15% 10%, var(--wall-a), transparent 70%), radial-gradient(1000px 800px at 90% 90%, var(--wall-b), transparent 70%), linear-gradient(135deg, var(--wall-a), var(--wall-b));
+}
+/* a blurred editor behind the bubbles, so the glass has something to sit on */
+.behind { position: absolute; left: 0; top: 100px; width: 640px; height: 640px; border-radius: 0 12px 12px 0; background: #1E1F24; opacity: .92;
+  font: 13px/1.9 var(--f-mono); color: #8B90A0; padding: 24px 28px; white-space: pre; }
+.behind b { color: #C792EA; font-weight: 400; } .behind i { color: #A5D6A7; font-style: normal; }
+.row { position: relative; display: grid; grid-template-columns: repeat(3, 1fr); gap: 36px; align-items: start; }
+.cap { font: 600 11px/1 var(--f-mac); letter-spacing: .08em; text-transform: uppercase; color: var(--fg); opacity: .75; margin: 0 0 6px 4px; }
+.sub { font: 12.5px/1.4 var(--f-mac); color: var(--fg); opacity: .7; margin: 0 0 12px 4px; max-width: 440px; }
+
+.glass {
+  color: var(--bubble-fg); border-radius: 16px; width: 460px;
+  background: linear-gradient(180deg, var(--glass-a), var(--glass-b));
+  -webkit-backdrop-filter: blur(36px) saturate(1.9); backdrop-filter: blur(36px) saturate(1.9);
+  box-shadow: inset 0 0 0 1px var(--glass-edge), inset 0 1px 0 var(--glass-hi), 0 0 0 .5px rgba(0,0,0,.38), 0 24px 64px -8px rgba(5,8,20,.45), 0 4px 14px rgba(5,8,20,.16);
+  letter-spacing: -.003em;
+}
+.b-asked { padding: 14px 18px 6px; font-size: 15px; font-weight: 600; letter-spacing: -.01em; }
+.b-route { display: flex; align-items: center; gap: 8px; padding: 0 18px 12px; font-size: 11.5px; color: var(--bubble-muted); }
+.rchip { display: inline-flex; align-items: center; gap: 6px; border: 1px solid var(--bubble-line); background: var(--chip-glass); border-radius: 6px; padding: 2px 8px 2px 7px; height: 22px; font: 500 12px/1 var(--f-mac); }
+.rchip .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--p-shop); }
+.rchip .ag { color: var(--bubble-muted); font-weight: 400; display: inline-flex; align-items: center; gap: 5px; }
+.mark { flex: none; width: 16px; height: 16px; border-radius: 4.5px; display: grid; place-items: center;
+  background: linear-gradient(180deg, var(--plate-a), var(--plate-b)); color: var(--plate-ink);
+  box-shadow: inset 0 1px 1px var(--engrave-lo), inset 0 -.5px 0 var(--engrave-hi), 0 0 0 .5px var(--bubble-line); }
+.mark svg { width: 11px; height: 11px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; filter: drop-shadow(0 .6px 0 var(--engrave-hi)); }
+.mk-openclaw { --plate-a: #E08585; --plate-b: #B04A57; --plate-ink: #5A1724; }
+
+/* plan: the agent's own step list */
+.plan { margin: 0 14px 10px; padding: 8px 10px 8px; border-radius: 10px; background: var(--chip-glass); border: 1px solid var(--bubble-line); }
+.plan-h { display: flex; justify-content: space-between; font-size: 11.5px; color: var(--bubble-muted); margin-bottom: 4px; }
+.plan-h b { color: var(--bubble-fg); font-weight: 600; }
+.step { display: grid; grid-template-columns: 16px 1fr; gap: 6px; font-size: 12.5px; line-height: 1.7; }
+.step .ic { display: grid; place-items: center; height: 21px; }
+.step.done { color: var(--bubble-muted); }
+.step.done .t { text-decoration: line-through; text-decoration-color: color-mix(in srgb, var(--bubble-muted) 50%, transparent); }
+.chk { width: 12px; height: 12px; border-radius: 50%; background: var(--ok); color: #fff; display: grid; place-items: center; font-size: 8px; font-weight: 700; }
+.ring { width: 12px; height: 12px; border-radius: 50%; border: 1.5px solid var(--bubble-line); }
+.spin { width: 12px; height: 12px; border-radius: 50%; border: 1.5px solid var(--bubble-line); border-top-color: var(--accent); border-right-color: var(--accent); }
+.step.now .t { font-weight: 600; }
+.plan.slim .step { line-height: 1.55; }
+
+/* tool calls */
+.tools { padding: 0 18px 8px; display: grid; gap: 2px; }
+.tc { display: grid; grid-template-columns: 16px 1fr auto; gap: 6px; align-items: center; font-size: 12px; color: var(--bubble-muted); line-height: 1.75; }
+.tc .n { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tc .n code { font: 11.5px var(--f-mono); color: var(--bubble-fg); }
+.tc .meta { font: 11px var(--f-mono); }
+.tc .add { color: var(--add-fg); } .tc .del { color: var(--del-fg); }
+.tc .ic { display: grid; place-items: center; }
+.kind { width: 14px; height: 14px; border-radius: 4px; display: grid; place-items: center; font: 700 8px/1 var(--f-mono); color: var(--bubble-muted); border: 1px solid var(--bubble-line); }
+.reply { padding: 2px 18px 12px; font-size: 13.5px; line-height: 1.55; }
+.reply p { margin: 0; }
+.caret { display: inline-block; width: 6px; height: 13px; background: var(--accent); vertical-align: -2px; border-radius: 1px; }
+
+/* the approval card */
+.appr { margin: 0 12px 12px; border-radius: 12px; border: 1px solid color-mix(in srgb, var(--warn) 34%, transparent); background: color-mix(in srgb, var(--warn) 7%, transparent); overflow: hidden; }
+.appr-h { display: flex; align-items: center; gap: 8px; padding: 9px 12px 8px; font-size: 12.5px; }
+.appr-h .hand { color: var(--warn); font-size: 13px; }
+.appr-h b { font-weight: 600; }
+.appr-h .of { margin-left: auto; color: var(--bubble-muted); font-size: 11px; }
+.appr-h .kindtag { font: 500 10.5px/1 var(--f-mac); color: var(--bubble-muted); border: 1px solid var(--bubble-line); border-radius: 4px; padding: 2px 5px; }
+.diff { margin: 0 10px; border-radius: 8px; background: var(--code-bg); overflow: hidden; font: 11.5px/1.6 var(--f-mono); color: var(--code-fg); }
+.diff .fh { display: flex; justify-content: space-between; padding: 5px 10px; color: var(--code-dim); border-bottom: 1px solid rgba(255,255,255,.06); }
+.diff .fh .st span { margin-left: 6px; } .diff .fh .a { color: #6FD9A8; } .diff .fh .d { color: #F59AA0; }
+.diff .l { display: grid; grid-template-columns: 28px 14px 1fr; padding-right: 10px; white-space: pre; }
+.diff .l .ln { color: #4E5260; text-align: right; padding-right: 6px; }
+.diff .l.add { background: rgba(46,170,110,.18); } .diff .l.add .sg { color: #6FD9A8; }
+.diff .l.del { background: rgba(220,70,80,.18); } .diff .l.del .sg { color: #F59AA0; }
+.diff .l.hunk { color: #6E7381; display: block; padding: 2px 10px; background: rgba(255,255,255,.03); }
+.diff .more { padding: 4px 10px 6px; color: var(--code-dim); font-size: 11px; }
+.cmd { margin: 0 10px; border-radius: 8px; background: var(--code-bg); color: var(--code-fg); font: 12px/1.55 var(--f-mono); padding: 8px 10px; white-space: pre-wrap; }
+.cmd .pr { color: #6E7381; } .cmd .cwd { display: block; color: #6E7381; font-size: 11px; margin-top: 4px; }
+.why { padding: 8px 12px 0; font-size: 12px; color: var(--bubble-muted); }
+.opts { display: flex; flex-wrap: wrap; gap: 6px; padding: 10px 10px 0; }
+.ob { display: inline-flex; align-items: center; gap: 7px; border: 1px solid var(--bubble-line); background: var(--chip-glass); border-radius: 7px; padding: 5px 9px; font: 500 12.5px var(--f-mac); color: var(--bubble-fg); }
+.ob kbd { font: 500 10.5px/1 var(--f-mac); color: var(--bubble-muted); border: 1px solid var(--bubble-line); border-radius: 4px; padding: 2px 4px; }
+.ob.primary { background: var(--accent); border-color: transparent; color: #fff; }
+.ob.primary kbd { color: rgba(255,255,255,.8); border-color: rgba(255,255,255,.3); }
+.ob.reject { color: var(--danger); }
+.typed { margin: 8px 10px 10px; display: flex; align-items: center; gap: 8px; border: 1px solid var(--bubble-line); background: var(--chip-glass); border-radius: 8px; padding: 6px 6px 6px 10px; font-size: 12.5px; color: var(--bubble-muted); }
+.typed .t { flex: 1; }
+.typed.filled { border-color: var(--accent); color: var(--bubble-fg); }
+.typed .go { font: 500 11.5px var(--f-mac); color: #fff; background: var(--accent); border-radius: 6px; padding: 3px 8px; }
+.typed .cursor { display: inline-block; width: 1.5px; height: 14px; background: var(--accent); vertical-align: -2px; margin-left: 1px; }
+.foot { display: flex; align-items: center; justify-content: space-between; padding: 8px 12px 8px 14px; border-top: 1px solid var(--bubble-line); font-size: 11.5px; color: var(--bubble-muted); }
+.foot .keys { display: flex; gap: 10px; } .foot .keys span { display: inline-flex; gap: 5px; align-items: center; }
+.k { font: 500 10.5px/1 var(--f-mac); color: var(--bubble-fg); background: var(--chip-glass); border: 1px solid var(--bubble-line); border-radius: 4px; padding: 2px 5px; }
+.legend { position: relative; margin-top: 28px; display: grid; grid-template-columns: repeat(3, 1fr); gap: 36px; }
+.legend p { margin: 0 4px; font-size: 12.5px; color: var(--fg); opacity: .78; max-width: 460px; }
+</style>
+</head>
+<body>
+<div class="stage">
+<div class="behind"><b>class</b> Order &lt; ApplicationRecord
+  belongs_to <i>:customer</i>
+  has_many <i>:line_items</i>
+
+  <b>def</b> apply_discount!(code)
+    discount = Discount.find_by(code: code)
+    <b>self</b>.total_cents -= discount.amount_cents
+    save!
+  <b>end</b>
+<b>end</b></div>
+
+<div class="row">
+  <!-- 1. An edit, shown as a diff, with the agent's own options -->
+  <div>
+    <div class="cap">1 · Before an edit</div>
+    <div class="sub">The change shows as a diff before you approve it. The buttons are the ones OpenClaw offers.</div>
+    <div class="glass">
+      <div class="b-asked">Fix the discount crash</div>
+      <div class="b-route"><span class="rchip"><span class="dot"></span>shop <span class="ag">· <span class="mark mk-openclaw"><svg viewBox="0 0 12 12"><path d="M2.6 9.8C3 6.4 4 3.8 5.6 1.8M5.4 10.2C5.6 7 6.4 4.4 8 2.4M8.2 10.4c.1-2.6.8-4.8 2-6.4"/></svg></span>OpenClaw</span></span></div>
+      <div class="plan slim">
+        <div class="plan-h"><b>Plan</b><span>2 of 4</span></div>
+        <div class="step done"><span class="ic"><span class="chk">✓</span></span><span class="t">Find where the code is looked up</span></div>
+        <div class="step done"><span class="ic"><span class="chk">✓</span></span><span class="t">Reproduce with an unknown code</span></div>
+        <div class="step now"><span class="ic"><span class="spin"></span></span><span class="t">Guard against a missing discount</span></div>
+        <div class="step"><span class="ic"><span class="ring"></span></span><span class="t">Run the order tests</span></div>
+      </div>
+      <div class="appr">
+        <div class="appr-h"><span class="hand">✋</span><b>Edit order.rb</b><span class="kindtag">edit</span><span class="of">1 of 1</span></div>
+        <div class="diff">
+          <div class="fh"><span>app/models/order.rb</span><span class="st"><span class="a">+3</span><span class="d">−1</span></span></div>
+          <div class="l hunk">@@ def apply_discount!(code)</div>
+          <div class="l"><span class="ln">7</span><span class="sg"> </span>    discount = Discount.find_by(code: code)</div>
+          <div class="l del"><span class="ln">8</span><span class="sg">−</span>    self.total_cents -= discount.amount_cents</div>
+          <div class="l add"><span class="ln">8</span><span class="sg">+</span>    return false unless discount</div>
+          <div class="l add"><span class="ln">9</span><span class="sg">+</span></div>
+          <div class="l add"><span class="ln">10</span><span class="sg">+</span>    self.total_cents -= discount.amount_cents</div>
+          <div class="l"><span class="ln">11</span><span class="sg"> </span>    save!</div>
+        </div>
+        <div class="opts">
+          <span class="ob primary">Allow once <kbd>⌘↩</kbd></span>
+          <span class="ob">Always allow edits</span>
+          <span class="ob reject">Reject</span>
+        </div>
+        <div class="typed"><span class="t">Or tell OpenClaw what to do instead…</span></div>
+      </div>
+      <div class="foot"><span>Waiting for you</span><span class="keys"><span><span class="k">⌘↩</span> Allow once</span><span><span class="k">esc</span> Hide</span></span></div>
+    </div>
+  </div>
+
+  <!-- 2. A command, with the reason, and a typed instruction instead of a button -->
+  <div>
+    <div class="cap">2 · Before a command</div>
+    <div class="sub">The whole command, where it runs, and why. Typing an instruction replaces the buttons with "Send instead".</div>
+    <div class="glass">
+      <div class="b-asked">Fix the discount crash</div>
+      <div class="b-route"><span class="rchip"><span class="dot"></span>shop <span class="ag">· <span class="mark mk-openclaw"><svg viewBox="0 0 12 12"><path d="M2.6 9.8C3 6.4 4 3.8 5.6 1.8M5.4 10.2C5.6 7 6.4 4.4 8 2.4M8.2 10.4c.1-2.6.8-4.8 2-6.4"/></svg></span>OpenClaw</span></span></div>
+      <div class="plan slim">
+        <div class="plan-h"><b>Plan</b><span>3 of 4</span></div>
+        <div class="step now"><span class="ic"><span class="spin"></span></span><span class="t">Run the order tests</span></div>
+      </div>
+      <div class="appr">
+        <div class="appr-h"><span class="hand">✋</span><b>Run a command</b><span class="kindtag">execute</span></div>
+        <div class="cmd"><span class="pr">$ </span>bin/rails test test/models/order_test.rb<span class="cwd">in ~/code/shop</span></div>
+        <div class="why">Checking that an unknown code no longer crashes.</div>
+        <div class="typed filled"><span class="t">run the whole suite, not just orders<span class="cursor"></span></span><span class="go">Send instead ↩</span></div>
+      </div>
+      <div class="foot"><span>Waiting for you</span><span class="keys"><span><span class="k">↩</span> Send instead</span><span><span class="k">esc</span> Hide</span></span></div>
+    </div>
+  </div>
+
+  <!-- 3. Working: plan ticking off, tool calls with their status and size -->
+  <div>
+    <div class="cap">3 · While it works</div>
+    <div class="sub">The plan ticks off as it goes. Each tool call is one quiet line with its status; edits show their size.</div>
+    <div class="glass">
+      <div class="b-asked">Fix the discount crash</div>
+      <div class="b-route"><span class="rchip"><span class="dot"></span>shop <span class="ag">· <span class="mark mk-openclaw"><svg viewBox="0 0 12 12"><path d="M2.6 9.8C3 6.4 4 3.8 5.6 1.8M5.4 10.2C5.6 7 6.4 4.4 8 2.4M8.2 10.4c.1-2.6.8-4.8 2-6.4"/></svg></span>OpenClaw</span></span></div>
+      <div class="plan">
+        <div class="plan-h"><b>Plan</b><span>3 of 4</span></div>
+        <div class="step done"><span class="ic"><span class="chk">✓</span></span><span class="t">Find where the code is looked up</span></div>
+        <div class="step done"><span class="ic"><span class="chk">✓</span></span><span class="t">Reproduce with an unknown code</span></div>
+        <div class="step done"><span class="ic"><span class="chk">✓</span></span><span class="t">Guard against a missing discount</span></div>
+        <div class="step now"><span class="ic"><span class="spin"></span></span><span class="t">Run the order tests</span></div>
+      </div>
+      <div class="tools">
+        <div class="tc"><span class="ic"><span class="chk">✓</span></span><span class="n">Read <code>app/models/order.rb</code></span><span class="meta"></span></div>
+        <div class="tc"><span class="ic"><span class="chk">✓</span></span><span class="n">Searched <code>find_by(code</code></span><span class="meta">3 hits</span></div>
+        <div class="tc"><span class="ic"><span class="chk">✓</span></span><span class="n">Edited <code>app/models/order.rb</code></span><span class="meta"><span class="add">+3</span> <span class="del">−1</span></span></div>
+        <div class="tc"><span class="ic"><span class="spin"></span></span><span class="n">Running <code>bin/rails test</code></span><span class="meta">12s</span></div>
+      </div>
+      <div class="reply"><p>Found it: <code style="font:11.5px var(--f-mono)">find_by</code> returns nil for an unknown code, so the next line crashes. I added a guard and I'm running the tests now<span class="caret"></span></p></div>
+      <div class="foot"><span>Working…</span><span class="keys"><span><span class="k">⌘.</span> Stop</span><span><span class="k">esc</span> Hide</span></span></div>
+    </div>
+  </div>
+</div>
+</div>
+<script>
+const t = new URLSearchParams(location.search).get('theme');
+if (t) document.documentElement.dataset.theme = t;
+</script>
+</body>
+</html>

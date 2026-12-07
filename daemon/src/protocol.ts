@@ -2,6 +2,8 @@
 // local WebSocket at ws://127.0.0.1:47811/v1. Keep in step with
 // app/Sources/Superclick/DaemonClient.swift and SuperclickCore/ContextBundle.swift.
 
+import type { ApprovalExtras, PlanStep, ToolCallView } from "./agents/adapter.ts";
+
 export const PROTOCOL_VERSION = 1;
 
 /** Mirrors SuperclickCore.ContextBundle (JSON-encoded with ISO 8601 dates). */
@@ -39,12 +41,14 @@ export type ClientMessage =
   | { type: "projects.list" }
   /** The "while you were away" cards: activity since `since` (ms since 1970). */
   | { type: "catchup.get"; since: number }
-  | { type: "projects.save"; project: { id?: string; name: string; paths?: string[]; description?: string } }
+  /** `agent` is the project's default agent by name ("Claude Code", "OpenClaw"). */
+  | { type: "projects.save"; project: { id?: string; name: string; paths?: string[]; description?: string; agent?: string } }
   | { type: "projects.remove"; id: string }
   | { type: "rules.save"; projectId: string; kind: "url" | "app"; pattern: string }
   | { type: "rules.remove"; id: number }
   /** `id` is the request the approval belongs to, so an expired one can be reported on its bubble. */
-  | { type: "approval.answer"; approvalId: string; allow: boolean; message?: string; id?: string }
+  /** `optionId` is one of the agent's own options from approval.needed; it wins over `allow`. */
+  | { type: "approval.answer"; approvalId: string; allow: boolean; message?: string; id?: string; optionId?: string }
   | { type: "request.cancel"; id: string }
   | { type: "context.get"; captureId: string; part: "full" | "selection" | "outline" }
   /** Look for installed agents again (after the user installs Claude Code, say). */
@@ -70,7 +74,12 @@ export type ServerMessage =
   | { type: "reply.delta"; id: string; text: string }
   | { type: "reply.tool"; id: string; tool: string; summary: string }
   /** `detail` is the full input (whole command, file content), for the approval card. */
-  | { type: "approval.needed"; id: string; approvalId: string; tool: string; summary: string; detail: string }
+  /** ACP agents add their own options, the call's kind, diffs and the command (ApprovalExtras). */
+  | ({ type: "approval.needed"; id: string; approvalId: string; tool: string; summary: string; detail: string } & ApprovalExtras)
+  /** A tool call with a status (ACP agents). The same call id comes again as it changes: replace the line. */
+  | { type: "reply.toolcall"; id: string; call: ToolCallView }
+  /** The agent's plan, whole, each time it changes. */
+  | { type: "reply.plan"; id: string; entries: PlanStep[] }
   /** The approval ended without an answer that counted (timed out, cancelled, or answered too late): Claude Code was told no. */
   | { type: "approval.expired"; id?: string; approvalId: string }
   /** Someone answered it (in a bubble, a notification or the catch-up window): every window drops it. */
@@ -112,7 +121,10 @@ export interface RunSnapshot {
   route?: RouteInfo;
   text: string;
   tools: string[];
-  approvals: { approvalId: string; tool: string; summary: string; detail: string }[];
+  approvals: ({ approvalId: string; tool: string; summary: string; detail: string } & ApprovalExtras)[];
+  /** ACP agents: the turn's tool calls (latest state of each) and plan. */
+  toolCalls?: ToolCallView[];
+  plan?: PlanStep[];
   status: "running" | "done" | "failed";
   final?: string;
   error?: string;
@@ -202,8 +214,9 @@ export function parseClientMessage(raw: string): ClientMessage {
       if (!isStr(v.approvalId)) throw new ProtocolError("approval.answer needs an approvalId");
       if (typeof v.allow !== "boolean") throw new ProtocolError("approval.answer needs allow: true or false");
       if (!optStr(v.message)) throw new ProtocolError("approval.answer message must be a string");
+      if (!optStr(v.optionId)) throw new ProtocolError("approval.answer optionId must be a string");
       return { type: "approval.answer", approvalId: v.approvalId, allow: v.allow, message: isStr(v.message) ? v.message : undefined,
-        id: isStr(v.id) ? v.id : undefined };
+        id: isStr(v.id) ? v.id : undefined, ...(isStr(v.optionId) && v.optionId ? { optionId: v.optionId } : {}) };
     case "request.cancel":
       if (!isStr(v.id)) throw new ProtocolError("request.cancel needs an id");
       return { type: "request.cancel", id: v.id };
@@ -230,10 +243,12 @@ export function parseClientMessage(raw: string): ClientMessage {
       const p = v.project;
       if (!isObj(p) || !isStr(p.name) || !p.name.trim()) throw new ProtocolError("projects.save needs a project with a name");
       if (!optStr(p.id) || !optStr(p.description)) throw new ProtocolError("project id and description must be strings");
+      if (!optStr(p.agent) || (isStr(p.agent) && p.agent.length > 40)) throw new ProtocolError("project agent must be a short name");
       if (p.paths !== undefined && (!Array.isArray(p.paths) || !p.paths.every((x) => isStr(x) && x.startsWith("/"))))
         throw new ProtocolError("project paths must be absolute paths");
       return { type: "projects.save", project: { id: isStr(p.id) ? p.id : undefined, name: p.name,
-        paths: p.paths as string[] | undefined, description: isStr(p.description) ? p.description : undefined } };
+        paths: p.paths as string[] | undefined, description: isStr(p.description) ? p.description : undefined,
+        ...(isStr(p.agent) && p.agent.trim() ? { agent: p.agent.trim() } : {}) } };
     }
     case "projects.remove":
       if (!isStr(v.id)) throw new ProtocolError("projects.remove needs an id");

@@ -1,4 +1,5 @@
 import type { ContextBundle } from "../protocol.ts";
+import type { FileDiff } from "./diff.ts";
 
 // The adapter interface from SPEC.md ("Instructions for the Claude Code build
 // agent", item 4): start_session, send(message, context), stream_events,
@@ -10,8 +11,15 @@ export type AgentEvent =
   | { type: "text"; text: string }
   /** The agent used a tool (shown as a quiet line in the bubble). */
   | { type: "tool"; tool: string; summary: string }
+  /**
+   * A tool call with a lifecycle (ACP agents): sent again with the same id as
+   * its status changes, so the bubble updates one line instead of adding one.
+   */
+  | { type: "toolcall"; call: ToolCallView }
+  /** The agent's own step list, sent whole each time it changes. */
+  | { type: "plan"; entries: PlanStep[] }
   /** The agent wants to do something that needs the user's OK. */
-  | { type: "approval"; approvalId: string; tool: string; summary: string; detail: string }
+  | ({ type: "approval"; approvalId: string; tool: string; summary: string; detail: string } & ApprovalExtras)
   /** An approval ended without the user's answer (timed out, cancelled, or the turn ended). */
   | { type: "approval.closed"; approvalId: string; reason: string }
   /** The agent was allowed to write this file (for the catch-up cards' "what changed"). */
@@ -20,8 +28,47 @@ export type AgentEvent =
   | { type: "done"; text: string }
   | { type: "error"; message: string };
 
+export interface ToolCallView {
+  id: string;
+  title: string;
+  /** read, edit, delete, move, search, execute, think, fetch, other. */
+  kind: string;
+  status: "pending" | "in_progress" | "completed" | "failed";
+  /** For edits: lines added and removed across the call's files. */
+  added?: number;
+  removed?: number;
+}
+
+export interface PlanStep {
+  content: string;
+  status: "pending" | "in_progress" | "completed";
+}
+
+/** A choice the agent itself offers on an approval ("Allow once", "Always allow edits", "Reject"). */
+export interface ApprovalOption {
+  id: string;
+  name: string;
+  kind: "allow_once" | "allow_always" | "reject_once" | "reject_always";
+}
+
+/** What the richer bubble shows on an approval card, when the agent gives it. */
+export interface ApprovalExtras {
+  /** The agent's own choices. Absent for Claude Code, whose card keeps Allow and Deny. */
+  options?: ApprovalOption[];
+  /** The kind of tool call (edit, execute, fetch…), for the card's tag. */
+  kind?: string;
+  /** File changes, as diffs to draw. */
+  diffs?: FileDiff[];
+  /** A command to run, and where. */
+  command?: { line: string; cwd?: string };
+  /** Everything else the agent sent with the call (its note, env, flags), shown whole so nothing is approved unseen. */
+  extra?: string;
+}
+
 export interface Approval {
   allow: boolean;
+  /** Which of the agent's own options was picked; wins over `allow` when it names one. */
+  optionId?: string;
   /** What the user typed instead (DECISIONS: every choice also takes typed input). */
   message?: string;
 }

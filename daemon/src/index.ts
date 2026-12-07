@@ -1,4 +1,5 @@
 import { loadOrCreateToken, superclickHome } from "./auth.ts";
+import { AcpAdapter, OPENCLAW, killAgentProcesses } from "./agents/acp.ts";
 import { ClaudeCodeAdapter } from "./agents/claudeCode.ts";
 import { findClaude } from "./agents/findClaude.ts";
 import { QuickModel } from "./agents/quick.ts";
@@ -20,7 +21,9 @@ const quick = new QuickModel(registry.folder(registry.inbox));
 const store = new RequestStore();
 const context = new ContextService(store);
 const adapter = new ClaudeCodeAdapter(undefined, { mcpServers: (turn) => context.server(turn), alsoAllowed: [RECENT_TOOL] });
-const sessions = new SessionManager(adapter, registry, db, quick);
+// Claude Code is the default; OpenClaw (over ACP) is picked per project or with /openclaw.
+const openclaw = new AcpAdapter(OPENCLAW);
+const sessions = new SessionManager([adapter, openclaw], registry, db, quick);
 const coordinator = new Coordinator(registry, db, quick, { summaries: (id) => sessions.summary(id) });
 const journal = new Journal(db);
 let started: ReturnType<typeof startDaemon>;
@@ -50,6 +53,7 @@ console.log(`[superclick] data in ${superclickHome()}`);
 for (const sig of ["SIGINT", "SIGTERM"] as const) {
   process.on(sig, () => {
     server.stop(true);
+    killAgentProcesses();
     db.close();
     process.exit(0);
   });

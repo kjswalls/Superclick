@@ -5,6 +5,8 @@ import SuperclickCore
 struct RouteInfo: Equatable {
     var projectID: String
     var project: String
+    /// The folder the project's session runs in, for showing diff paths relative to it.
+    var cwd: String?
     var agent: String
     var reason: String
     /// explicit, path, rule, recent, model or fallback.
@@ -23,6 +25,8 @@ struct RunSnapshot {
     var text: String
     var tools: [String]
     var approvals: [PendingApproval]
+    var toolCalls: [ToolCallLine] = []
+    var plan: [PlanStep] = []
     /// running, done or failed.
     var status: String
     var final: String?
@@ -84,6 +88,8 @@ struct ProjectInfo: Equatable, Identifiable {
     var summary: String
     var updatedAt: Date?
     var rules: [ProjectRule]
+    /// The project's default agent ("Claude Code", "OpenClaw"); "/openclaw" in a request overrides it.
+    var agent: String = "Claude Code"
     var isInbox: Bool { id == Self.inboxID }
 }
 
@@ -93,7 +99,11 @@ enum ReplyEvent {
     case accepted(route: RouteInfo?, note: String)
     case delta(String)
     case tool(String)
-    case approval(id: String, tool: String, summary: String, detail: String)
+    case approval(PendingApproval)
+    /// ACP agents: a tool call's latest state (replace the line with the same id).
+    case toolCall(ToolCallLine)
+    /// ACP agents: the whole plan, each time it changes.
+    case plan([PlanStep])
     /// The daemon no longer knew that approval (it timed out, or the daemon restarted), so it was denied.
     case approvalExpired(String)
     /// Someone answered it, here or in another window or a notification: drop it quietly.
@@ -294,8 +304,11 @@ final class DaemonClient: ObservableObject {
         case "reply.delta": event = .delta(str("text"))
         case "reply.tool": event = .tool(str("summary"))
         case "approval.needed":
-            event = .approval(id: str("approvalId"), tool: str("tool"), summary: str("summary"),
-                              detail: obj["detail"] as? String ?? str("summary"))
+            event = Self.approval(obj).map { ReplyEvent.approval($0) }
+        case "reply.toolcall":
+            event = (obj["call"] as? [String: Any]).flatMap(Self.toolCall).map { ReplyEvent.toolCall($0) }
+        case "reply.plan":
+            event = .plan(Self.plan(obj["entries"]))
         case "approval.expired": event = .approvalExpired(str("approvalId"))
         case "approval.resolved": event = .approvalResolved(str("approvalId"))
         case "reroute.failed": event = .moveFailed(str("message"))
@@ -315,20 +328,60 @@ final class DaemonClient: ObservableObject {
             guard let id = a["id"] as? String, let name = a["name"] as? String else { return nil }
             return ProjectRef(id: id, name: name)
         }
-        return RouteInfo(projectID: id, project: name, agent: r["agent"] as? String ?? "Claude Code",
+        return RouteInfo(projectID: id, project: name, cwd: r["cwd"] as? String, agent: r["agent"] as? String ?? "Claude Code",
                          reason: r["reason"] as? String ?? "", step: r["step"] as? String ?? "",
                          confidence: (r["confidence"] as? NSNumber)?.doubleValue, ask: ask)
     }
 
-    private static func snapshot(_ r: [String: Any]) -> RunSnapshot {
-        let approvals = (r["approvals"] as? [[String: Any]] ?? []).compactMap { a -> PendingApproval? in
-            guard let id = a["approvalId"] as? String else { return nil }
-            return PendingApproval(id: id, tool: a["tool"] as? String ?? "", summary: a["summary"] as? String ?? "",
-                                   detail: a["detail"] as? String ?? "")
+    /// An approval as the daemon sends it, with the richer bubble's extras when the agent gives them.
+    static func approval(_ a: [String: Any]) -> PendingApproval? {
+        guard let id = a["approvalId"] as? String else { return nil }
+        let summary = a["summary"] as? String ?? ""
+        let options = (a["options"] as? [[String: Any]] ?? []).compactMap { o -> ApprovalOption? in
+            guard let oid = o["id"] as? String, let name = o["name"] as? String, let kind = o["kind"] as? String,
+                  ["allow_once", "allow_always", "reject_once", "reject_always"].contains(kind) else { return nil }
+            return ApprovalOption(id: oid, name: name, kind: kind)
         }
+        let diffs = (a["diffs"] as? [[String: Any]] ?? []).compactMap { d -> FileDiffView? in
+            guard let path = d["path"] as? String else { return nil }
+            let lines = (d["lines"] as? [[String: Any]] ?? []).compactMap { l -> FileDiffView.Line? in
+                guard let op = l["op"] as? String, let text = l["text"] as? String else { return nil }
+                return FileDiffView.Line(op: op, text: text, n: (l["n"] as? NSNumber)?.intValue)
+            }
+            return FileDiffView(path: path, added: (d["added"] as? NSNumber)?.intValue ?? 0,
+                                removed: (d["removed"] as? NSNumber)?.intValue ?? 0, created: d["created"] as? Bool ?? false,
+                                lines: lines, truncated: (d["truncated"] as? NSNumber)?.intValue ?? 0)
+        }
+        let command = (a["command"] as? [String: Any]).flatMap { c -> CommandView? in
+            guard let line = c["line"] as? String else { return nil }
+            return CommandView(line: line, cwd: c["cwd"] as? String)
+        }
+        return PendingApproval(id: id, tool: a["tool"] as? String ?? "", summary: summary,
+                               detail: a["detail"] as? String ?? summary, options: options, kind: a["kind"] as? String,
+                               diffs: diffs, command: command, extra: a["extra"] as? String)
+    }
+
+    private static func toolCall(_ c: [String: Any]) -> ToolCallLine? {
+        guard let id = c["id"] as? String else { return nil }
+        return ToolCallLine(id: id, title: c["title"] as? String ?? "", kind: c["kind"] as? String ?? "other",
+                            status: c["status"] as? String ?? "pending", added: (c["added"] as? NSNumber)?.intValue,
+                            removed: (c["removed"] as? NSNumber)?.intValue)
+    }
+
+    private static func plan(_ v: Any?) -> [PlanStep] {
+        (v as? [[String: Any]] ?? []).compactMap { e in
+            guard let content = e["content"] as? String else { return nil }
+            return PlanStep(content: content, status: e["status"] as? String ?? "pending")
+        }
+    }
+
+    private static func snapshot(_ r: [String: Any]) -> RunSnapshot {
+        let approvals = (r["approvals"] as? [[String: Any]] ?? []).compactMap(Self.approval)
         return RunSnapshot(id: r["id"] as? String ?? "", asked: r["asked"] as? String ?? "",
                            route: (r["route"] as? [String: Any]).flatMap(Self.route), text: r["text"] as? String ?? "",
                            tools: r["tools"] as? [String] ?? [], approvals: approvals,
+                           toolCalls: (r["toolCalls"] as? [[String: Any]] ?? []).compactMap(Self.toolCall),
+                           plan: Self.plan(r["plan"]),
                            status: r["status"] as? String ?? "running", final: r["final"] as? String, error: r["error"] as? String,
                            endedAt: (r["endedAt"] as? NSNumber).map { Date(timeIntervalSince1970: $0.doubleValue / 1000) })
     }
@@ -338,11 +391,7 @@ final class DaemonClient: ObservableObject {
         let date = { (v: Any?) in (v as? NSNumber).map { Date(timeIntervalSince1970: $0.doubleValue / 1000) } }
         let requests = (c["requests"] as? [[String: Any]] ?? []).compactMap { q -> CatchUpCard.Request? in
             guard let id = q["id"] as? String else { return nil }
-            let waiting = (q["waiting"] as? [[String: Any]] ?? []).compactMap { a -> PendingApproval? in
-                guard let aid = a["approvalId"] as? String else { return nil }
-                return PendingApproval(id: aid, tool: a["tool"] as? String ?? "", summary: a["summary"] as? String ?? "",
-                                       detail: a["detail"] as? String ?? "")
-            }
+            let waiting = (q["waiting"] as? [[String: Any]] ?? []).compactMap(Self.approval)
             return CatchUpCard.Request(
                 id: id, text: q["text"] as? String ?? "", status: q["status"] as? String ?? "done",
                 startedAt: date(q["startedAt"]) ?? Date(), endedAt: date(q["endedAt"]),
@@ -362,7 +411,7 @@ final class DaemonClient: ObservableObject {
         let updated = (p["updatedAt"] as? NSNumber).map { Date(timeIntervalSince1970: $0.doubleValue / 1000) }
         return ProjectInfo(id: id, name: name, paths: p["paths"] as? [String] ?? [],
                            description: p["description"] as? String ?? "", summary: p["summary"] as? String ?? "",
-                           updatedAt: updated, rules: rules)
+                           updatedAt: updated, rules: rules, agent: p["agent"] as? String ?? "Claude Code")
     }
 
     /// Drops every running request with an error, so no bubble waits forever.
@@ -436,8 +485,9 @@ final class DaemonClient: ObservableObject {
         handlers[requestID] = onEvent
     }
 
-    func saveProject(id: String?, name: String, paths: [String]? = nil, description: String? = nil) {
+    func saveProject(id: String?, name: String, paths: [String]? = nil, description: String? = nil, agent: String? = nil) {
         var p: [String: Any] = ["name": name]
+        if let agent { p["agent"] = agent }
         if let id { p["id"] = id }
         if let paths { p["paths"] = paths }
         if let description { p["description"] = description }
@@ -454,8 +504,10 @@ final class DaemonClient: ObservableObject {
 
     func removeRule(id: Int) { send(["type": "rules.remove", "id": id]) }
 
-    func answerApproval(id: String, requestID: String?, allow: Bool, message: String?) {
+    /// `optionID` is one of the agent's own options (ACP agents); the daemon answers with it.
+    func answerApproval(id: String, requestID: String?, allow: Bool, message: String?, optionID: String? = nil) {
         var obj: [String: Any] = ["type": "approval.answer", "approvalId": id, "allow": allow]
+        if let optionID, message == nil { obj["optionId"] = optionID }
         if let requestID { obj["id"] = requestID }
         if let message, !message.isEmpty { obj["message"] = message }
         if isConnected { send(obj) } else { queuedAnswers.append(obj) }

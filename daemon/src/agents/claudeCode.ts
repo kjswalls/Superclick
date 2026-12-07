@@ -87,7 +87,7 @@ export function approvalDetail(tool: string, input: Record<string, unknown>): st
 }
 
 /** Turns a call into a queue we can iterate, so canUseTool can push events mid-turn. */
-class EventQueue {
+export class EventQueue {
   private items: AgentEvent[] = [];
   private wake?: () => void;
   private closed = false;

@@ -112,6 +112,19 @@ private struct ProjectRow: View {
                         .buttonStyle(.borderless)
                 }
             }
+            // Which agent works on this project. "/openclaw" or "/claude" in a request picks the other one for that request.
+            if daemon.agents.count > 1 {
+                Picker("Agent", selection: Binding(
+                    get: { project.agent },
+                    set: { daemon.saveProject(id: project.id, name: project.name, agent: $0) }
+                )) {
+                    // Only agents on this Mac (and the current one, even if it was uninstalled).
+                    ForEach(daemon.agents.filter { $0.installed || $0.name == project.agent }) { a in
+                        Text(a.installed ? a.name : "\(a.name) (not installed)").tag(a.name)
+                    }
+                }
+                .help("Type /openclaw or /claude in a request to use that agent just once.")
+            }
             if !project.summary.isEmpty {
                 Text(project.summary)
                     .font(.callout)

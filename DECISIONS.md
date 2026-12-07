@@ -157,3 +157,42 @@ Research for OpenClaw (not built yet). OpenClaw speaks the Agent Client Protocol
 
 Proposed: an `AcpAdapter` that spawns any ACP agent command and maps its updates (text, thoughts, tool calls with diffs, plans, permission requests with the agent's own options) onto a richer bubble that shows whatever the agent offers, instead of only Allow/Deny. ACP permissions can't carry free text, so a typed instruction is sent as a deny plus a follow-up message. Claude Code stays on the Agent SDK, which gives more (typed replies on approvals, Superclick's context tools, settings control).
 
+
+## 2026-12-03 · OpenClaw through ACP: built
+
+Kirby said go. What changed from the Nov 12 proposal, and why:
+
+- **A typed instruction on an approval rejects the call, stops the turn (`session/cancel`), and sends the instruction as the next prompt**, in the same bubble. Only rejecting left the agent free to carry on with its plan before reading the note.
+- **One agent process for all projects.** ACP sessions are per folder on one connection, so `openclaw acp` starts on first use, is shared, and starts again (loading each project's session) if it exits.
+- **A project's agent is a setting; `/openclaw` or `/claude` in a request overrides it for that request.** Each project keeps a session per agent (`agent_sessions`), so switching back resumes where that agent left off. Existing Claude Code sessions carry over.
+- **Superclick offers the agent no file or terminal access of its own** (ACP's `fs` and `terminal` client capabilities are off): OpenClaw works in its Gateway's environment, and every risky step still comes to the bubble as a permission request.
+- **Untrusted-context warning sent as the first message of each session**, since ACP has no portable system prompt.
+- **Diffs are computed in the daemon** (line LCS with two lines of context, 80 lines shown) so the app only draws them.
+- **Richer bubble mockups first** (round 7: `mockup/rich-bubble.html`); the app side waits for Kirby's OK.
+
+## 2026-12-03 · Adversarial review of the ACP adapter
+
+Ten findings, all fixed in the daemon (the last one's app half lands with the bubble):
+
+- **Nothing an agent does can hang a bubble.** `initialize` really times out (30 s) and a failed start is thrown away so the next request starts the agent again; `session/new` and `session/load` time out (60 s); Stop ends a turn at any stage, and gives the agent 5 s to honour `session/cancel` before the bubble says Cancelled anyway.
+- **Once a turn is being stopped (Stop, or a typed instruction), every open approval closes and any new permission request is answered "cancelled" at once**, never shown, as ACP requires. A typed instruction on one of two parallel approvals no longer leaves the other one allowable.
+- **Session ids are tracked per agent process**, so an agent that reuses ids after a restart can't route one project's output to another, and a session already live is never loaded twice.
+- **Moving a project's folder starts fresh agent sessions** instead of loading the old conversations.
+- **Diffs are computed once per tool call content** and the size limit applies after trimming the shared ends, so a one-line edit in a long file is a one-line diff.
+- **Agent processes are killed synchronously when the daemon exits.**
+- **Every prompt carries a one-line untrusted-context reminder**, not only the first.
+- **Approval cards show arguments quoted and any raw-input fields beyond the command** (env, flags). The app will label the agent's buttons by kind (allow / always / reject) next to the agent's wording.
+
+## 2026-12-07 · The richer bubble, and its adversarial review
+
+Kirby approved the round 7 mockups. The Mac app now shows the agent's plan, its tool calls with live status, and an approval card with diffs, the command and the agent's own options. The review found 18 issues; all are fixed. The ones that changed a decision:
+
+- **Option buttons use Superclick's own words per kind** ("Allow once", "Always allow", "Reject", "Always reject"). The agent's wording follows in grey, so an "always" can't pass for a "once".
+- **A plain Allow (from a notification or the catch-up window) only ever means allow once.** If the agent offers no "once", the question is answered cancelled.
+- **Nothing is approved unseen.**
+  - The daemon sends the agent's note and any extra raw input (env, flags) as a separate `extra` field, shown whole.
+  - Diff lines wrap instead of being cut.
+  - Paths show in full, relative to the project, and paths outside it are flagged.
+  - Control and invisible characters (bidi overrides, zero-width, `\r`) in any agent text become visible ⟨U+…⟩ marks.
+- **A click answers the approval it was made on**, never one that has moved up in the meantime.
+- **The bubble keeps its buttons on screen.** While an approval waits, the reply, plan and tool lines shrink, and a bubble taller than the screen keeps its bottom visible.

@@ -34,6 +34,13 @@ CREATE TABLE IF NOT EXISTS sessions (
   summary TEXT NOT NULL DEFAULT '',
   updated_at INTEGER NOT NULL
 );
+CREATE TABLE IF NOT EXISTS agent_sessions (
+  project_id TEXT NOT NULL,
+  agent TEXT NOT NULL,
+  session_id TEXT NOT NULL,
+  updated_at INTEGER NOT NULL,
+  PRIMARY KEY (project_id, agent)
+);
 CREATE TABLE IF NOT EXISTS routing_log (
   request_id TEXT PRIMARY KEY,
   project_id TEXT NOT NULL,

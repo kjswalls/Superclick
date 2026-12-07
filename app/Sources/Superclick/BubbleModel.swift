@@ -43,6 +43,64 @@ struct PendingApproval: Equatable, Identifiable {
     var summary: String
     /// The full input: the whole command, or the content being written.
     var detail: String
+    // The richer bubble (ACP agents such as OpenClaw); empty for Claude Code, whose card keeps Allow and Deny.
+    /// The agent's own choices ("Allow once", "Always allow edits", "Reject").
+    var options: [ApprovalOption] = []
+    /// edit, execute, fetch…, for the card's tag.
+    var kind: String?
+    var diffs: [FileDiffView] = []
+    var command: CommandView?
+    /// Everything else the agent sent with the call (its note, env, flags), shown whole.
+    var extra: String?
+}
+
+/// A choice an ACP agent offers on an approval.
+struct ApprovalOption: Equatable, Identifiable {
+    var id: String
+    var name: String
+    /// allow_once, allow_always, reject_once or reject_always.
+    var kind: String
+    var isAllow: Bool { kind.hasPrefix("allow") }
+    var isAlways: Bool { kind.hasSuffix("always") }
+}
+
+/// A file change the daemon has already diffed; the bubble only draws it.
+struct FileDiffView: Equatable {
+    struct Line: Equatable {
+        /// " " context, "+" added, "-" removed, "@" a gap or header.
+        var op: String
+        var text: String
+        var n: Int?
+    }
+    var path: String
+    var added: Int
+    var removed: Int
+    var created: Bool
+    var lines: [Line]
+    var truncated: Int
+}
+
+struct CommandView: Equatable {
+    var line: String
+    var cwd: String?
+}
+
+/// One tool call, updated in place as its status changes.
+struct ToolCallLine: Equatable, Identifiable {
+    var id: String
+    var title: String
+    var kind: String
+    /// pending, in_progress, completed or failed.
+    var status: String
+    var added: Int?
+    var removed: Int?
+}
+
+/// One step of the agent's plan.
+struct PlanStep: Equatable {
+    var content: String
+    /// pending, in_progress or completed.
+    var status: String
 }
 
 /// Drives one summon: captures context in stages and holds what the bubble shows.
@@ -63,12 +121,17 @@ final class BubbleModel: ObservableObject {
     @Published private(set) var replyText = ""
     @Published private(set) var finalText: String?
     @Published private(set) var toolLines: [String] = []
+    /// ACP agents: tool calls with their status, and the agent's plan.
+    @Published private(set) var toolCalls: [ToolCallLine] = []
+    @Published private(set) var plan: [PlanStep] = []
     /// Approvals waiting for an answer, oldest first. The card shows the first.
     @Published private(set) var approvals: [PendingApproval] = [] {
         // However an approval goes (answered, expired, the turn ended, Stop), its notification goes too.
         didSet {
             let remaining = Set(approvals.map(\.id))
             for a in oldValue where !remaining.contains(a.id) { Notifier.shared.clear(approvalID: a.id) }
+            // Text typed for one approval never carries over to the next.
+            if oldValue.first?.id != approvals.first?.id { approvalReply = "" }
         }
     }
     @Published var approvalReply = ""
@@ -343,7 +406,7 @@ final class BubbleModel: ObservableObject {
         return out
     }
 
-    static func shortPath(_ p: String) -> String {
+    nonisolated static func shortPath(_ p: String) -> String {
         let home = FileManager.default.homeDirectoryForCurrentUser.path
         var s = p.hasPrefix(home) ? "~" + p.dropFirst(home.count) : p
         let parts = s.split(separator: "/", omittingEmptySubsequences: true)
@@ -374,6 +437,7 @@ final class BubbleModel: ObservableObject {
     var routeLabel: String? { route.map { "→ \($0.project)" } }
     var routeReason: String? { route?.reason }
     var projectName: String { route?.project ?? "Claude Code" }
+    var agentName: String { route?.agent ?? "Claude Code" }
 
     /// Low confidence: the bubble asks "shop or Inbox?" until the user picks.
     var needsRouteChoice: Bool {
@@ -410,6 +474,8 @@ final class BubbleModel: ObservableObject {
         replyText = ""
         finalText = nil
         toolLines = []
+        toolCalls = []
+        plan = []
         approvals = []
         approvalReply = ""
         finishedAt = nil
@@ -437,16 +503,25 @@ final class BubbleModel: ObservableObject {
             replyText += text
         case .tool(let summary):
             pushTool(summary)
-        case .approval(let id, let tool, let summary, let detail):
-            if !approvals.contains(where: { $0.id == id }) {
-                let a = PendingApproval(id: id, tool: tool, summary: summary, detail: detail)
+        case .toolCall(let call):
+            // Every call keeps its place; the bubble shows the latest few.
+            if let i = toolCalls.firstIndex(where: { $0.id == call.id }) {
+                toolCalls[i] = call
+            } else {
+                toolCalls.append(call)
+                if toolCalls.count > 200 { toolCalls.removeFirst(toolCalls.count - 200) }
+            }
+        case .plan(let steps):
+            plan = steps
+        case .approval(let a):
+            if !approvals.contains(where: { $0.id == a.id }) {
                 approvals.append(a)
                 onNotable?(self, .approval(a))
             }
             onBackgroundChange?()
         case .approvalExpired(let id):
             approvals.removeAll { $0.id == id }
-            status = "That approval had expired, so Claude Code was told no."
+            status = "That approval had expired, so \(agentName) was told no."
             onBackgroundChange?()
         case .approvalResolved(let id):
             approvals.removeAll { $0.id == id }
@@ -462,6 +537,8 @@ final class BubbleModel: ObservableObject {
             if let r = snap.route { route = r }
             replyText = snap.text
             toolLines = Array(snap.tools.suffix(4))
+            toolCalls = snap.toolCalls
+            plan = snap.plan
             approvals = snap.approvals
             // What happened while the app was away still gets its notification.
             for a in snap.approvals where !known.contains(a.id) { onNotable?(self, .approval(a)) }

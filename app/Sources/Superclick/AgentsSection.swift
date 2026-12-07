@@ -55,6 +55,34 @@ struct ClaudeCodeStatusView: View {
     }
 }
 
+/// Other agents Superclick can drive over the Agent Client Protocol (OpenClaw).
+struct OtherAgentsStatusView: View {
+    @ObservedObject var daemon: DaemonClient
+
+    var body: some View {
+        ForEach(daemon.agents.filter { $0.name != "Claude Code" }) { a in
+            HStack(alignment: .firstTextBaseline) {
+                if a.installed {
+                    Label(a.name, systemImage: "checkmark.circle.fill").foregroundStyle(.green)
+                    Text([a.version, a.path.map(ProjectRowPath.tilde)].compactMap { $0 }.joined(separator: " · "))
+                        .font(.caption).foregroundStyle(.secondary)
+                        .lineLimit(1).truncationMode(.middle)
+                } else {
+                    Label("\(a.name) isn't installed", systemImage: "circle.dashed").foregroundStyle(.secondary)
+                    Spacer()
+                    if let s = a.installURL, let url = URL(string: s) {
+                        Button("How to set it up") { NSWorkspace.shared.open(url) }.controlSize(.small)
+                    }
+                }
+            }
+            if a.installed {
+                Text("Pick it per project in Projects, or type /\(a.name.lowercased()) in a request. Its Gateway must be running.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+        }
+    }
+}
+
 enum ProjectRowPath {
     static func tilde(_ path: String) -> String {
         let home = NSHomeDirectory()

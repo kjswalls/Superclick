@@ -18,48 +18,88 @@ export interface SessionInfo {
  * running summary are saved, so a restarted daemon picks the conversation up again.
  */
 export class SessionManager {
+  /** Keyed by project id and agent name: a request can go to a project's other agent (/openclaw). */
   private sessions = new Map<string, AgentSession>();
+  private readonly adapters: AgentAdapter[];
   /** Summary updates run one after another per project, so two finishing turns can't overwrite each other. */
   private summaryChain = new Map<string, Promise<void>>();
 
+  /** The first adapter is the default, for projects whose agent isn't available. */
   constructor(
-    private readonly adapter: AgentAdapter,
+    adapters: AgentAdapter | AgentAdapter[],
     private readonly registry: ProjectRegistry,
     private readonly db: Database,
     private readonly summarizer?: Summarizer,
-  ) {}
-
-  get agentName(): string {
-    return this.adapter.name;
+  ) {
+    this.adapters = Array.isArray(adapters) ? adapters : [adapters];
+    if (!this.adapters.length) throw new Error("SessionManager needs an agent adapter");
   }
 
-  session(project: Project): AgentSession {
-    let s = this.sessions.get(project.id);
+  /** The default agent's name. */
+  get agentName(): string {
+    return this.adapters[0]!.name;
+  }
+
+  get agentNames(): string[] {
+    return this.adapters.map((a) => a.name);
+  }
+
+  /** The adapter for a name, ignoring case and spaces ("openclaw", "Claude Code", "claudecode"), or undefined. */
+  adapterNamed(name: string): AgentAdapter | undefined {
+    const key = (n: string) => n.toLowerCase().replace(/[^a-z0-9]/g, "");
+    const k = key(name);
+    return this.adapters.find((a) => key(a.name) === k) ?? (k === "claude" ? this.adapters.find((a) => key(a.name) === "claudecode") : undefined);
+  }
+
+  /** The agent a request runs on: the one asked for, else the project's own, else the default. */
+  agentFor(project: Project, override?: string): AgentAdapter {
+    return (override ? this.adapterNamed(override) : undefined) ?? this.adapterNamed(project.agent) ?? this.adapters[0]!;
+  }
+
+  session(project: Project, override?: string): AgentSession {
+    const adapter = this.agentFor(project, override);
+    const key = `${project.id}\u0000${adapter.name}`;
+    let s = this.sessions.get(key);
     if (!s) {
-      const row = this.db.query("SELECT sdk_session_id FROM sessions WHERE project_id = ?").get(project.id) as { sdk_session_id: string | null } | null;
-      s = this.adapter.startSession({
+      s = adapter.startSession({
         cwd: this.registry.folder(project),
-        resumeId: row?.sdk_session_id ?? undefined,
-        onSessionId: (id) => this.saveSessionId(project.id, id),
+        resumeId: this.savedSessionId(project.id, adapter.name),
+        onSessionId: (id) => this.saveSessionId(project.id, adapter.name, id),
         projectId: project.id,
       });
-      this.sessions.set(project.id, s);
+      this.sessions.set(key, s);
     }
     return s;
   }
 
-  /** Ends a project's session (it was removed, or its folder changed): its turns stop and its approvals are denied. */
+  /**
+   * Ends a project's sessions (it was removed, or its folder changed): their
+   * turns stop and their approvals are denied. The next request starts fresh
+   * sessions in the new folder rather than loading the old conversations, so a
+   * stopping turn's late output can't land in the new session.
+   */
   drop(projectId: string) {
-    this.sessions.get(projectId)?.cancel();
-    this.sessions.delete(projectId);
+    this.db.query("DELETE FROM agent_sessions WHERE project_id = ?").run(projectId);
+    this.db.query("UPDATE sessions SET sdk_session_id = NULL WHERE project_id = ?").run(projectId);
+    for (const [key, s] of this.sessions) {
+      if (key.split("\u0000")[0] !== projectId) continue;
+      s.cancel();
+      this.sessions.delete(key);
+    }
   }
 
-  private saveSessionId(projectId: string, id: string) {
+  private savedSessionId(projectId: string, agent: string): string | undefined {
+    const row = this.db.query("SELECT session_id FROM agent_sessions WHERE project_id = ? AND agent = ?").get(projectId, agent) as { session_id: string } | null;
+    if (row) return row.session_id;
+    // Saved before there was more than one agent: only Claude Code's, in sessions.
+    const old = this.db.query("SELECT sdk_session_id FROM sessions WHERE project_id = ? AND agent = ?").get(projectId, agent) as { sdk_session_id: string | null } | null;
+    return old?.sdk_session_id ?? undefined;
+  }
+
+  private saveSessionId(projectId: string, agent: string, id: string) {
     if (!this.registry.get(projectId)) return;
-    this.db.query(
-      "INSERT INTO sessions (project_id, agent, sdk_session_id, updated_at) VALUES (?, ?, ?, ?) " +
-      "ON CONFLICT (project_id) DO UPDATE SET sdk_session_id = excluded.sdk_session_id, updated_at = excluded.updated_at",
-    ).run(projectId, this.adapter.name, id, Date.now());
+    this.db.query("INSERT OR REPLACE INTO agent_sessions (project_id, agent, session_id, updated_at) VALUES (?, ?, ?, ?)")
+      .run(projectId, agent, id, Date.now());
   }
 
   summary(projectId: string): string {
@@ -88,7 +128,7 @@ export class SessionManager {
     this.db.query(
       "INSERT INTO sessions (project_id, agent, summary, updated_at) VALUES (?, ?, ?, ?) " +
       "ON CONFLICT (project_id) DO UPDATE SET summary = excluded.summary, updated_at = excluded.updated_at",
-    ).run(projectId, this.adapter.name, next, Date.now());
+    ).run(projectId, this.agentName, next, Date.now());
   }
 
   /** Every live session, for approvals that arrive by id. */
